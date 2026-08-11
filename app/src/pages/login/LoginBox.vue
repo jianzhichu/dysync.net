@@ -63,10 +63,11 @@
         </div>
 
         <!-- 登录按钮 -->
-        <a-button htmlType="submit" class="h-[48px] md:h-[52px] w-full rounded-lg transition-all duration-300 hover:bg-primary/90 bg-primary border-primary text-white text-base font-medium shadow-md hover:shadow-lg transform hover:-translate-y-0.5 active:translate-y-0" type="primary" :loading="loading" style="touch-action: manipulation; -webkit-tap-highlight-color: transparent;">
+        <a-button html-type="submit" class="login-submit h-[48px] md:h-[52px] w-full rounded-lg transition-all duration-300 hover:bg-primary/90 bg-primary border-primary text-white text-base font-medium shadow-md" type="primary" :loading="loading" :disabled="loading" aria-label="登录">
           <span v-if="!loading">登录</span>
           <span v-else>登录中...</span>
         </a-button>
+        <div class="login-submit-status" aria-live="polite">{{ loading ? '正在登录，请稍候' : '' }}</div>
       </a-form>
     </div>
   </ThemeProvider>
@@ -230,6 +231,8 @@ body {
 .login-box {
   box-sizing: border-box;
   touch-action: manipulation; /* 优化触摸性能 */
+  position: relative;
+  z-index: 1;
   /* 移动端全屏，PC端保留原max-w-md（默认28rem/448px）+ 90vw限制 */
 }
 
@@ -241,11 +244,13 @@ body {
   .login-box {
     max-width: 100vw !important; /* 移动端全屏 */
     min-height: 100vh;
+    min-height: 100dvh;
     border: none !important;
     border-radius: 0 !important;
     box-shadow: none !important;
     padding: 20px 16px !important;
-    padding-top: 20vh !important; /* 移动端垂直居中 */
+    padding-top: clamp(48px, 14vh, 112px) !important;
+    padding-bottom: max(24px, env(safe-area-inset-bottom)) !important;
   }
   .third-title {
     font-size: 1.25rem !important;
@@ -305,6 +310,29 @@ body {
   background-color: #4f46e5 !important;
   border-color: #4f46e5 !important;
   box-sizing: border-box;
+}
+.login-submit {
+  min-height: 48px;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  transform: translateZ(0);
+}
+.login-submit:active {
+  transform: scale(0.985);
+}
+.login-submit-status {
+  min-height: 18px;
+  padding-top: 4px;
+  color: #64748b;
+  font-size: 12px;
+  text-align: center;
+}
+
+@media (hover: none) {
+  .login-box,
+  .login-box:hover {
+    transform: none !important;
+  }
 }
 ::v-deep(.ant-btn-primary:hover) {
   background-color: #4338ca !important;

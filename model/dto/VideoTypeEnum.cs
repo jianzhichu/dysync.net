@@ -47,6 +47,11 @@
         /// </summary>
         dy_followuser_once = 2000,
 
+        /// <summary>
+        /// 独立直播状态监测任务，不属于视频下载任务。
+        /// </summary>
+        dy_live_monitor = 3000,
+
     }
 
 }

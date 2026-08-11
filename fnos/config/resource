@@ -1,0 +1,8 @@
+{
+    "data-share": {
+        "shares": [
+            { "name": "dy.net", "permission": { "rw": ["dy.net"] } },
+            { "name": "dy.net/db", "permission": { "rw": ["dy.net"] } }
+        ]
+    }
+}

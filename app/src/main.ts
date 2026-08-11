@@ -24,3 +24,4 @@ app.config.errorHandler = function (err) {
   console.error('未捕获的异常，', err);
 };
 app.mount('#stepin-app');
+document.getElementById('stepin-app')?.classList.add('app-mounted');

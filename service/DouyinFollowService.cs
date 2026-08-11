@@ -7,6 +7,13 @@ using SqlSugar;
 
 namespace dy.net.service
 {
+    public enum AddFollowResult
+    {
+        Added,
+        AlreadyExists,
+        Failed
+    }
+
     public class DouyinFollowService
     {
 
@@ -31,15 +38,22 @@ namespace dy.net.service
         /// <returns></returns>
         public async Task<bool> AddAsync(DouyinFollowed followed)
         {
+            return await TryAddAsync(followed) == AddFollowResult.Added;
+        }
+
+        public async Task<AddFollowResult> TryAddAsync(DouyinFollowed followed)
+        {
             var foll = await _followRepository.GetFirstAsync(x => x.SecUid == followed.SecUid && x.mySelfId == followed.mySelfId);
             if (foll != null)
             {
-                return false;
+                return AddFollowResult.AlreadyExists;
             }
             followed.Id = IdGener.GetLong().ToString();
             followed.LastSyncTime = DateTime.UtcNow;
             followed.IsNoFollowed = true;
-            return await _followRepository.InsertAsync(followed);
+            return await _followRepository.InsertAsync(followed)
+                ? AddFollowResult.Added
+                : AddFollowResult.Failed;
         }
 
         /// <summary>

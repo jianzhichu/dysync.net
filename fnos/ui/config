@@ -1,0 +1,13 @@
+{
+    ".url": {
+        "dy.net.Application": {
+            "title": "抖小云",
+            "icon": "images/icon_{0}.png",
+            "type": "url",
+            "protocol": "",
+            "port": "10101",
+            "url": "/",
+            "allUsers": false
+        }
+    }
+}

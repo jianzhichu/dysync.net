@@ -1,0 +1,11 @@
+appname               = dy.net
+version               = 0.2.25
+display_name          = 抖小云
+desc                  = 1. 基于 .NET 6 的抖音媒体同步工具<br>2. OpenList 路径按服务端真实大小写解析，复用既有 KK 目录<br>3. 完整修复新视频目录检查的强制刷新误判，不再把 object not found 当作下载失败<br>4. OpenList 新建目录使用有限可见性轮询，兼容远端云盘刷新延迟<br>5. 提供异常时间后缀空目录扫描、复检、确认清理和失败重试<br>6. 支持本地及历史 WebDAV 记录手动接管到 OpenList<br>7. 迁移任务可识别已由同步完成的并发接管记录<br>8. 任务中心常驻存储检测入口，桌面端和移动端均可直接恢复熔断<br>9. 任务中心展示同步、迁移、存储维护状态及失败原因<br>10. 支持关注博主直播监测、开播邮件和关注视频入口<br>11. 从 0.2.x 升级保留数据库、Cookie、配置、密钥和旧媒体路径<br>12. 默认账号：douyin/douyin2026
+arch                  = x86_64
+source                = thirdparty
+maintainer            = jianzhichu
+distributor           = jianzhichu
+desktop_uidir         = ui
+desktop_applaunchname = dy.net.Application
+checksum              = @CHECKSUM@

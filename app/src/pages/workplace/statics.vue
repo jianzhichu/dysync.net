@@ -124,7 +124,7 @@
         <transition name="stats-fade" mode="out-in">
           <div v-if="currentTab === 'author'" key="author-view" class="stats-content">
             <div class="authors-grid">
-              <div class="author-card" v-for="(author, index) in authors" :key="index" @dblclick="handleDeleteItem(author)">
+              <div class="author-card" v-for="(author, index) in authors" :key="index">
                 <div class="author-info-row">
                   <div class="author-avatar">
                     <img :src="author.icon" alt="作者头像" />
@@ -137,6 +137,9 @@
                 <div class="author-progress">
                   <div class="progress-bar" :style="{ width: `${(author.count / totalVideos) * 100}%` }"></div>
                 </div>
+                <a-button class="author-card-action" type="text" danger aria-label="删除该博主的全部视频" @click="handleDeleteItem(author)">
+                  <DeleteOutlined />删除视频
+                </a-button>
               </div>
             </div>
           </div>
@@ -181,7 +184,7 @@ import { ref, onMounted, onUnmounted, watch, nextTick } from 'vue';
 import { useApiStore } from '@/store';
 import { message, Modal } from 'ant-design-vue';
 import * as echarts from 'echarts';
-import { FullscreenOutlined } from '@ant-design/icons-vue'; // 确保导入图标
+import { DeleteOutlined, FullscreenOutlined } from '@ant-design/icons-vue'; // 确保导入图标
 
 // 类型接口不变
 interface Author {
@@ -715,6 +718,97 @@ const handleDeleteItem = (item: Author) => {
     grid-template-columns: 1fr;
   }
 }
+
+@media (max-width: 575px) {
+  .stats-dashboard {
+    min-height: auto;
+    padding: 0 0 16px;
+    background: transparent;
+  }
+
+  .dashboard-container {
+    max-width: 100%;
+    padding: 0;
+  }
+
+  .stats-left,
+  .stats-right {
+    padding: 14px !important;
+    border-color: var(--mobile-border, #e0e0e0);
+    border-radius: 16px;
+    background: var(--mobile-card, #fff);
+    box-shadow: 0 6px 20px rgba(15, 23, 42, 0.05);
+  }
+
+  .stat-value {
+    font-size: 24px;
+  }
+
+  .stat-subitems {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .subitem {
+    min-width: 0;
+    padding: 8px 6px;
+    background: var(--mobile-card, #fff);
+  }
+
+  .subitem-meta {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .chart-container {
+    min-height: 240px;
+    padding-right: 0;
+  }
+
+  .detailed-stats {
+    padding: 14px 10px;
+    border: 1px solid var(--mobile-border, #e5e7eb);
+    border-radius: 16px;
+    background: var(--mobile-card, #fff);
+  }
+
+  .stats-header {
+    margin-bottom: 16px;
+  }
+
+  .tab-btn {
+    padding: 7px 10px;
+  }
+
+  :deep(.ant-modal) {
+    width: calc(100vw - 20px) !important;
+    max-width: none;
+    margin: 10px auto;
+  }
+
+  .authors-grid,
+  .categories-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+
+  .author-card,
+  .category-card {
+    min-width: 0;
+    padding: 10px;
+  }
+
+  .author-avatar {
+    width: 40px;
+    height: 40px;
+  }
+
+  .main-card:hover,
+  .author-card:hover,
+  .category-card:hover {
+    transform: none;
+  }
+}
 .main-card {
   border-radius: 16px;
   box-shadow: 0 8px 30px rgba(0, 0, 0, 0.08);
@@ -864,6 +958,12 @@ const handleDeleteItem = (item: Author) => {
   border-radius: 8px;
   transition: transform 0.2s ease, box-shadow 0.2s ease;
   box-shadow: 0 2px 10px rgba(0, 0, 0, 0.08);
+}
+.author-card-action {
+  align-self: flex-end;
+  min-height: 32px !important;
+  padding: 0 6px !important;
+  font-size: 12px;
 }
 .author-card:hover {
   transform: translateY(-3px);

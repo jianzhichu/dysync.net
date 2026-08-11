@@ -1,4 +1,5 @@
 ﻿using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
 
 namespace dy.net.model.response
 {
@@ -116,6 +117,12 @@ namespace dy.net.model.response
         public string ShortId { get; set; }
 
         /// <summary>
+        /// 用户主页展示的自定义抖音号。short_id 只是没有自定义抖音号时的数字兜底。
+        /// </summary>
+        [JsonProperty("unique_id")]
+        public string UniqueId { get; set; }
+
+        /// <summary>
         /// 签名
         /// </summary>
         [JsonProperty("signature")]
@@ -123,6 +130,18 @@ namespace dy.net.model.response
 
         [JsonProperty("uid")]
         public string UperId { get; set; }
+
+        [JsonProperty("live_status")]
+        public int? LiveStatus { get; set; }
+
+        [JsonProperty("room_id")]
+        public string RoomId { get; set; }
+
+        [JsonProperty("room_id_str")]
+        public string RoomIdStr { get; set; }
+
+        [JsonProperty("room_data")]
+        public JToken RoomData { get; set; }
     }
 
     /// <summary>

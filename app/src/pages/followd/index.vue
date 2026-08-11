@@ -8,10 +8,9 @@
         </a-tabs>
       </div>
       <div class="search-area">
-
-        未开启<a-switch v-model:checked="quaryData.unOpen" @change="onSyncFilterChange" size="small" />
-        同步<a-switch v-model:checked="quaryData.openSync" @change="onSyncFilterChange" size="small" />
-        全同步<a-switch v-model:checked="quaryData.fullSync" @change="onSyncFilterChange" size="small" />
+        <label class="filter-switch">未开启<a-switch v-model:checked="quaryData.unOpen" @change="onSyncFilterChange" size="small" /></label>
+        <label class="filter-switch">同步<a-switch v-model:checked="quaryData.openSync" @change="onSyncFilterChange" size="small" /></label>
+        <label class="filter-switch">全同步<a-switch v-model:checked="quaryData.fullSync" @change="onSyncFilterChange" size="small" /></label>
         <!-- 搜索按钮 -->
         <a-button type="default" class="search-btn" @click="toggleSearchInput">
           <CloseOutlined v-if="searchInputVisible" />
@@ -26,10 +25,13 @@
           <PlusOutlined />
           <span class="sync-btn-text">新增</span>
         </a-button>
-        <!-- 同步按钮（请求期间禁用） -->
-        <a-button type="danger" class="sync-btn" @click="handleSyncAll" :disabled="isSyncDisabled">
+        <a-button class="sync-btn" @click="handleRefreshFollowList" :loading="isFollowListSyncing" :disabled="isFollowVideoSyncing">
           <SyncOutlined />
-          <span class="sync-btn-text">立即同步</span>
+          <span class="sync-btn-text">刷新列表</span>
+        </a-button>
+        <a-button type="danger" class="sync-btn" @click="handleSyncFollowVideos" :loading="isFollowVideoSyncing" :disabled="isFollowListSyncing">
+          <VideoCameraOutlined />
+          <span class="sync-btn-text">同步视频</span>
         </a-button>
       </div>
     </div>
@@ -58,6 +60,9 @@
                 {{ item.uperName }} <span style="font-size:12px;">{{item.douyinNo?`(${item.douyinNo})`:''}}</span>
                 <!-- 非关注小标记 -->
                 <span v-if="item.isNoFollowed" class="no-followed-badge">非关注</span>
+                <a-button type="link" size="small" class="videos-btn" @click.stop="viewVideos(item)" title="查看该博主已同步的视频">
+                  <VideoCameraOutlined />视频
+                </a-button>
                 <!-- 删除按钮（仅非关注项显示，放在名字+非关注后面）v-if="item.isNoFollowed"  -->
                 <a-button type="text" class="delete-btn" @click="(e) => { e.stopPropagation(); handleDeleteItem(item); }" :disabled="item.isSaving" title="删除该非关注博主">
                   <close-outlined />
@@ -70,6 +75,56 @@
                     {{ truncateText(item.signature || '无签名', 30) }}
                   </span>
                 </a-tooltip>
+              </div>
+              <div class="live-monitor-row">
+                <div class="live-monitor-control">
+                  <span class="live-monitor-label">直播监测</span>
+                  <a-switch
+                    v-model:checked="item.liveMonitorEnabled"
+                    size="small"
+                    :loading="item.isLiveSaving"
+                    :disabled="item.isLiveSaving || item.isLiveRefreshing"
+                    @change="(checked) => handleLiveMonitorChange(item, checked)"
+                  />
+                </div>
+                <template v-if="item.liveMonitorEnabled">
+                  <div class="live-email-control">
+                    <span>开播邮件</span>
+                    <a-switch
+                      v-model:checked="item.liveEmailNotificationEnabled"
+                      size="small"
+                      :loading="item.isLiveEmailSaving"
+                      :disabled="item.isLiveSaving || item.isLiveEmailSaving"
+                      @change="(checked) => handleLiveEmailChange(item, checked)"
+                    />
+                  </div>
+                  <a-tooltip :title="liveStatusTooltip(item)">
+                    <button
+                      type="button"
+                      class="live-status-badge"
+                      :class="liveStatusClass(item)"
+                      :disabled="item.liveStatus !== 2 || item.liveStatusStale || !!item.liveCheckError"
+                      @click.stop="openLiveRoom(item)"
+                    >
+                      <span v-if="item.liveStatus === 2" class="live-dot"></span>
+                      {{ liveStatusText(item) }}
+                    </button>
+                  </a-tooltip>
+                  <a-button
+                    type="text"
+                    class="live-refresh-btn"
+                    :loading="item.isLiveRefreshing"
+                    :disabled="item.isLiveSaving || item.isLiveRefreshing"
+                    title="立即刷新直播状态"
+                    @click.stop="refreshLiveStatus(item)"
+                  >
+                    <ReloadOutlined />
+                  </a-button>
+                  <span v-if="item.liveStatusUpdatedAt" class="live-checked-time">
+                    {{ formatLiveTime(item.liveStatusUpdatedAt) }}
+                  </span>
+                </template>
+                <span v-else class="live-monitor-hint">独立于视频同步</span>
               </div>
               <div class="card-path-sync-container">
                 <template v-if="!item.openSync">
@@ -121,30 +176,114 @@
       </div>
     </div>
 
-    <a-modal v-model:visible="addModalVisible" title="新增非关注博主" :width="600" :confirm-loading="addFormLoading" @ok="handleAddSubmit" @cancel="handleAddCancel">
+    <a-modal
+      v-model:visible="addModalVisible"
+      title="新增非关注博主"
+      :width="680"
+      wrap-class-name="mobile-full-modal"
+      :confirm-loading="addFormLoading"
+      :ok-button-props="{ disabled: !canSubmitAdd }"
+      ok-text="确认添加"
+      @ok="handleAddSubmit"
+      @cancel="handleAddCancel"
+    >
+      <a-tabs v-model:value="addMode" class="add-mode-tabs">
+        <a-tab-pane key="douyinNo" tab="按抖音号添加">
+          <div class="lookup-account">
+            <span>使用账号：</span>
+            <strong>{{ currentAccount?.name || '未选择账号' }}</strong>
+            <span v-if="lookupAccountMessage" class="lookup-account-error">{{ lookupAccountMessage }}</span>
+          </div>
+          <div class="lookup-search-row">
+            <a-input
+              v-model:value="douyinNoQuery"
+              allow-clear
+              maxlength="64"
+              placeholder="输入资料页显示的抖音号，如 abc123"
+              :disabled="lookupLoading"
+              @pressEnter="handleLookup"
+            >
+              <template #prefix>@</template>
+            </a-input>
+            <a-button
+              type="primary"
+              :loading="lookupLoading"
+              :disabled="!canLookup"
+              @click="handleLookup"
+            >查找博主</a-button>
+          </div>
+          <div class="lookup-hint">支持粘贴“抖音号：xxx”或“@xxx”。搜索由服务端使用当前账号 Cookie 完成。</div>
+
+          <div v-if="lookupCandidates.length" class="lookup-results" aria-live="polite">
+            <div class="lookup-result-title">请选择并确认要添加的博主</div>
+            <div
+              v-for="candidate in lookupCandidates"
+              :key="candidate.secUid"
+              class="lookup-candidate"
+              :class="{
+                selected: selectedLookupSecUid === candidate.secUid,
+                exact: candidate.exactMatch,
+                disabled: candidate.alreadyExists,
+              }"
+              role="button"
+              :tabindex="candidate.alreadyExists ? -1 : 0"
+              @click="selectLookupCandidate(candidate)"
+              @keydown.enter.prevent="selectLookupCandidate(candidate)"
+            >
+              <a-avatar :size="52" :src="candidate.uperAvatar">
+                {{ candidate.uperName?.charAt(0) || '?' }}
+              </a-avatar>
+              <div class="lookup-candidate-main">
+                <div class="lookup-candidate-name">
+                  <strong>{{ candidate.uperName || '未命名博主' }}</strong>
+                  <a-tag v-if="candidate.exactMatch" color="blue">抖音号完全匹配</a-tag>
+                  <a-tag v-if="candidate.alreadyExists">已添加</a-tag>
+                </div>
+                <div class="lookup-candidate-meta">
+                  抖音号：{{ candidate.douyinNo || candidate.shortId || '未设置' }}
+                  <span v-if="candidate.followerCount"> · 粉丝 {{ formatCount(candidate.followerCount) }}</span>
+                </div>
+                <div v-if="candidate.signature" class="lookup-candidate-signature">{{ candidate.signature }}</div>
+              </div>
+              <div v-if="selectedLookupSecUid === candidate.secUid" class="lookup-selected-mark">已选择</div>
+            </div>
+          </div>
+
+          <a-empty v-else-if="lookupCompleted && !lookupLoading" description="没有找到可供选择的博主" />
+        </a-tab-pane>
+
+        <a-tab-pane key="manual" tab="手动添加">
+          <div class="manual-hint">高级入口：仍可手动填写 UID 和 SecUid，适合搜索不可用或需要精确录入时使用。</div>
+        </a-tab-pane>
+      </a-tabs>
+
       <a-form :model="addForm" :rules="addFormRules" ref="addFormRef" layout="horizontal" class="add-form" :label-col="{ span: 6 }" :wrapper-col="{ span: 17 }">
-        <a-form-item name="uperName" label="博主姓名" :validate-status="addFormErrors.uperName ? 'error' : ''" :help="addFormErrors.uperName || ''">
-          <a-input v-model:value="addForm.uperName" placeholder="请输入博主姓名" maxlength="20" @input="clearFormError('uperName')" />
-        </a-form-item>
+        <template v-if="addMode === 'manual'">
+          <a-form-item name="uperName" label="博主姓名" :validate-status="addFormErrors.uperName ? 'error' : ''" :help="addFormErrors.uperName || ''">
+            <a-input v-model:value="addForm.uperName" placeholder="请输入博主姓名" maxlength="20" @input="clearFormError('uperName')" />
+          </a-form-item>
 
-        <a-form-item name="uperId" label="博主Uid" :validate-status="addFormErrors.uperId ? 'error' : ''" :help="addFormErrors.uperId || ''" class="uper-id-form-item">
-          <a-input v-model:value="addForm.uperId" placeholder="请输入博主Uid" maxlength="50" @input="clearFormError('uperId')" />
-        </a-form-item>
+          <a-form-item name="uperId" label="博主 UID" :validate-status="addFormErrors.uperId ? 'error' : ''" :help="addFormErrors.uperId || ''" class="uper-id-form-item">
+            <a-input v-model:value="addForm.uperId" placeholder="请输入博主 UID" maxlength="100" @input="clearFormError('uperId')" />
+          </a-form-item>
 
-        <a-form-item name="secUid" label="博主SecUid" :validate-status="addFormErrors.secUid ? 'error' : ''" :help="addFormErrors.secUid || ''">
-          <a-input v-model:value="addForm.secUid" placeholder="请输入博主secUid" />
-        </a-form-item>
+          <a-form-item name="secUid" label="博主 SecUid" :validate-status="addFormErrors.secUid ? 'error' : ''" :help="addFormErrors.secUid || ''">
+            <a-input v-model:value="addForm.secUid" placeholder="请输入博主 SecUid" maxlength="500" />
+          </a-form-item>
+
+          <a-form-item name="douyinNo" label="抖音号">
+            <a-input v-model:value="addForm.douyinNo" placeholder="选填，资料页显示的抖音号" maxlength="100" />
+          </a-form-item>
+        </template>
 
         <a-form-item name="savePath" label="保存文件夹" :validate-status="addFormErrors.savePath ? 'error' : ''" :help="addFormErrors.savePath || ''">
           <a-input v-model:value="addForm.savePath" placeholder="不填默认使用博主姓名" maxlength="20" @input="clearFormError('savePath')" />
         </a-form-item>
 
-        <!-- 是否同步 - 独立表单项 -->
         <a-form-item label="是否同步">
           <a-switch v-model:checked="addForm.openSync" checked-children="是" un-checked-children="否" />
         </a-form-item>
 
-        <!-- 是否全量同步 - 独立表单项 -->
         <a-form-item label="全量同步">
           <a-switch v-model:checked="addForm.fullSync" checked-children="是" un-checked-children="否" :disabled="!addForm.openSync" />
         </a-form-item>
@@ -155,6 +294,7 @@
 
 <script lang="ts" setup>
 import { ref, computed, onMounted, onUnmounted, UnwrapRef, reactive, nextTick, Ref } from 'vue';
+import { useRouter } from 'vue-router';
 import { message, Spin, Empty, Tooltip, Modal, Form, FormInstance, Popconfirm } from 'ant-design-vue';
 import { useApiStore } from '@/store';
 import {
@@ -165,13 +305,21 @@ import {
   SaveOutlined,
   EditOutlined,
   DeleteOutlined,
+  VideoCameraOutlined,
+  ReloadOutlined,
 } from '@ant-design/icons-vue';
+
+const router = useRouter();
 
 // 类型定义
 interface TabItem {
   key: string;
   name: string;
   total?: number;
+  cookieId?: string;
+  status?: number;
+  statusCode?: number;
+  statusMessage?: string;
 }
 
 interface FollowItem {
@@ -187,8 +335,26 @@ interface FollowItem {
   isEditing: boolean;
   isSaving?: boolean;
   uperId?: string; // 原userId改为uperId
+  secUid?: string;
   douyinNo?: string;
   isNoFollowed: boolean; // 新增：是否为非关注博主
+  liveMonitorEnabled: boolean;
+  liveStatus: number;
+  liveRoomId?: string;
+  liveWebRid?: string;
+  liveTitle?: string;
+  liveRoomUrl?: string;
+  liveCheckedAt?: string;
+  liveStatusUpdatedAt?: string;
+  liveStartedAt?: string;
+  liveCheckError?: string;
+  liveStatusStale?: boolean;
+  isLiveSaving?: boolean;
+  isLiveRefreshing?: boolean;
+  liveEmailNotificationEnabled: boolean;
+  lastLiveNotifiedAt?: string;
+  lastLiveNotificationError?: string;
+  isLiveEmailSaving?: boolean;
 }
 
 interface QuaryParam {
@@ -210,6 +376,24 @@ interface AddForm {
   mySelfId: string;
   uperId: string;
   douyinNo: string;
+  signature: string;
+  uperAvatar: string;
+  enterprise: string;
+}
+
+interface FollowLookupCandidate {
+  secUid: string;
+  uperId: string;
+  douyinNo: string;
+  uniqueId?: string;
+  shortId?: string;
+  uperName: string;
+  uperAvatar?: string;
+  signature?: string;
+  enterprise?: string;
+  followerCount?: number;
+  exactMatch: boolean;
+  alreadyExists: boolean;
 }
 
 // Tab列表数据
@@ -225,13 +409,21 @@ const noMoreData = ref(false);
 const hasMore = ref(true);
 const searchInputVisible = ref(false);
 const searchInputRef = ref<HTMLInputElement | null>(null);
-const isSyncDisabled = ref(false);
+const isFollowListSyncing = ref(false);
+const isFollowVideoSyncing = ref(false);
 const isAddDisabled = ref(false);
+let liveStatusTimer: number | undefined;
 
 // 新增表单相关
 const addModalVisible = ref(false);
 const addFormLoading = ref(false);
 const addFormRef = ref<FormInstance | null>(null);
+const addMode = ref<'douyinNo' | 'manual'>('douyinNo');
+const douyinNoQuery = ref('');
+const lookupLoading = ref(false);
+const lookupCompleted = ref(false);
+const lookupCandidates = ref<FollowLookupCandidate[]>([]);
+const selectedLookupSecUid = ref('');
 
 // 新增表单数据
 const addForm = ref<AddForm>({
@@ -243,6 +435,9 @@ const addForm = ref<AddForm>({
   mySelfId: '',
   uperId: '',
   douyinNo: '',
+  signature: '',
+  uperAvatar: '',
+  enterprise: '',
 });
 
 // 表单校验规则
@@ -275,10 +470,35 @@ const quaryData: UnwrapRef<QuaryParam> = reactive({
   unOpen: false,
 });
 
+const currentAccount = computed(() => tabList.value.find((tab) => tab.key === activeTabKey.value));
+
+const lookupAccountMessage = computed(() => {
+  const account = currentAccount.value;
+  if (!account) return '请先选择一个抖音授权账号';
+  if (!account.cookieId) return '当前账号缺少授权记录';
+  if (account.status !== 1) return '当前账号未启用，无法使用搜索';
+  if (account.statusCode !== 0) return account.statusMessage || '当前账号 Cookie 已失效';
+  return '';
+});
+
+const canLookup = computed(() =>
+  !!douyinNoQuery.value.trim() && !lookupLoading.value && !lookupAccountMessage.value
+);
+
+const canSubmitAdd = computed(() => {
+  if (addFormLoading.value) return false;
+  if (addMode.value === 'manual') {
+    return !!addForm.value.uperName.trim() && !!addForm.value.uperId.trim() && !!addForm.value.secUid.trim();
+  }
+  const selected = lookupCandidates.value.find((item) => item.secUid === selectedLookupSecUid.value);
+  return !!selected && !selected.alreadyExists;
+});
+
 // 生命周期 - 挂载时初始化
 onMounted(() => {
   quaryData.pageIndex = 0;
   initData();
+  liveStatusTimer = window.setInterval(refreshLoadedLiveStatuses, 60_000);
 });
 
 const onSyncFilterChange = () => {
@@ -291,6 +511,7 @@ onUnmounted(() => {
   if (cardContainer) {
     cardContainer.removeEventListener('scroll', handleScroll);
   }
+  if (liveStatusTimer !== undefined) window.clearInterval(liveStatusTimer);
 });
 
 // 初始化数据（统一入口，避免循环）
@@ -312,8 +533,9 @@ const GetCookies = (): Promise<void> => {
       .then((res) => {
         if (res.code === 0) {
           tabList.value = res.data;
-          // 设置默认选中第一个Tab
-          if (tabList.value.length > 0 && !activeTabKey.value) {
+          isAddDisabled.value = tabList.value.length === 0;
+          // 设置默认选中第一个 Tab；已选账号被删除时也自动回到可用账号。
+          if (tabList.value.length > 0 && !tabList.value.some((tab) => tab.key === activeTabKey.value)) {
             activeTabKey.value = tabList.value[0].key;
           }
         }
@@ -345,8 +567,15 @@ const GetFollows = (isReset = false) => {
           ...item,
           isSaving: false,
           isEditing: item.isEditing ?? false,
-          uperId: item.uperId || item.id, // 兼容旧数据，优先使用uperId字段（原userId）
+          uperId: item.uperId || undefined, // 旧数据缺少 UID 时由视频页回退为博主名称筛选
           isNoFollowed: item.isNoFollowed ?? false, // 新增字段默认值为false
+          liveMonitorEnabled: item.liveMonitorEnabled ?? false,
+          liveStatus: item.liveStatus ?? 0,
+          liveStatusStale: item.liveStatusStale ?? false,
+          isLiveSaving: false,
+          isLiveRefreshing: false,
+          liveEmailNotificationEnabled: item.liveEmailNotificationEnabled ?? false,
+          isLiveEmailSaving: false,
         }));
 
         // 更新当前Tab的总数
@@ -421,8 +650,6 @@ const handleSearch = () => {
 
 // Tab切换 - 只在用户主动切换时触发，不再调用GetCookies
 const handleTabChange = (key: string) => {
-  if (activeTabKey.value === key) return; // 避免重复切换同一Tab
-
   activeTabKey.value = key;
   quaryData.mySelfId = key;
   quaryData.pageIndex = 0;
@@ -512,18 +739,145 @@ const uploadSyncStatus = (item: FollowItem) => {
     });
 };
 
-// 批量同步所有用户
-const handleSyncAll = () => {
-  if (isSyncDisabled.value) return;
+const applyLiveStatus = (item: FollowItem, status: Partial<FollowItem>) => {
+  const saving = item.isLiveSaving;
+  const refreshing = item.isLiveRefreshing;
+  Object.assign(item, status);
+  item.isLiveSaving = saving;
+  item.isLiveRefreshing = refreshing;
+};
 
-  isSyncDisabled.value = true;
-  loading.value = true;
+const handleLiveMonitorChange = async (item: FollowItem, checked: boolean) => {
+  if (item.isLiveSaving) return;
+  const previous = !checked;
+  item.isLiveSaving = true;
+  try {
+    const res = await useApiStore().UpdateFollowLiveMonitor({ id: item.id, enabled: checked });
+    if (res.code !== 0) {
+      item.liveMonitorEnabled = previous;
+      message.error(res.message || '直播监测设置保存失败');
+      return;
+    }
+    applyLiveStatus(item, res.data || {});
+    message.success(checked ? '直播监测已开启，每 5 分钟自动检查' : '直播监测已关闭');
+  } catch (error: any) {
+    item.liveMonitorEnabled = previous;
+    message.error(error?.message || '直播监测设置保存失败，请重试');
+  } finally {
+    item.isLiveSaving = false;
+  }
+};
+
+const handleLiveEmailChange = async (item: FollowItem, checked: boolean) => {
+  if (item.isLiveEmailSaving) return;
+  const previous = !checked;
+  item.isLiveEmailSaving = true;
+  try {
+    const res = await useApiStore().UpdateFollowLiveEmail({ id: item.id, enabled: checked });
+    if (res.code !== 0) {
+      item.liveEmailNotificationEnabled = previous;
+      message.error(res.message || '开播邮件设置保存失败');
+      return;
+    }
+    applyLiveStatus(item, res.data || {});
+    if (item.lastLiveNotificationError) message.warning(item.lastLiveNotificationError);
+    else message.success(checked ? '已开启该博主的开播邮件' : '已关闭该博主的开播邮件');
+  } catch (error: any) {
+    item.liveEmailNotificationEnabled = previous;
+    message.error(error?.message || '开播邮件设置保存失败，请重试');
+  } finally {
+    item.isLiveEmailSaving = false;
+  }
+};
+
+const refreshLiveStatus = async (item: FollowItem) => {
+  if (!item.liveMonitorEnabled || item.isLiveRefreshing) return;
+  item.isLiveRefreshing = true;
+  try {
+    const res = await useApiStore().RefreshFollowLiveStatus({ id: item.id });
+    if (res.code !== 0) {
+      message.error(res.message || '直播状态刷新失败');
+      return;
+    }
+    applyLiveStatus(item, res.data || {});
+    if (item.liveCheckError) message.warning(item.liveCheckError);
+    else message.success(item.liveStatus === 2 ? '博主正在直播' : '直播状态已更新');
+  } catch (error: any) {
+    message.error(error?.message || '直播状态刷新失败，请重试');
+  } finally {
+    item.isLiveRefreshing = false;
+  }
+};
+
+const refreshLoadedLiveStatuses = async () => {
+  if (document.hidden || loading.value) return;
+  const monitored = currentTabData.value.filter((item) => item.liveMonitorEnabled).slice(0, 100);
+  if (!monitored.length) return;
+  try {
+    const res = await useApiStore().QueryFollowLiveStatus({ ids: monitored.map((item) => item.id) });
+    if (res.code !== 0) return;
+    const statusById = new Map((res.data || []).map((status) => [status.id, status]));
+    monitored.forEach((item) => {
+      const status = statusById.get(item.id);
+      if (status) applyLiveStatus(item, status);
+    });
+  } catch {
+    // 本地状态轮询失败时保持当前显示，不产生重复弹窗。
+  }
+};
+
+const liveStatusText = (item: FollowItem) => {
+  if (item.liveCheckError || item.liveStatusStale) return item.liveStatus === 0 ? '检查失败' : '状态过期';
+  if (item.liveStatus === 2) return '直播中';
+  if (item.liveStatus === 1) return '未开播';
+  return '等待检查';
+};
+
+const liveStatusClass = (item: FollowItem) => ({
+  'is-live': item.liveStatus === 2 && !item.liveCheckError && !item.liveStatusStale,
+  'is-offline': item.liveStatus === 1 && !item.liveCheckError && !item.liveStatusStale,
+  'is-error': !!item.liveCheckError || !!item.liveStatusStale,
+  'is-pending': item.liveStatus === 0 && !item.liveCheckError,
+});
+
+const liveStatusTooltip = (item: FollowItem) => {
+  const details: string[] = [];
+  if (item.liveTitle) details.push(item.liveTitle);
+  if (item.liveCheckError) details.push(item.liveCheckError);
+  if (item.lastLiveNotificationError) details.push(`邮件：${item.lastLiveNotificationError}`);
+  if (item.lastLiveNotifiedAt) details.push(`最近邮件：${formatLiveTime(item.lastLiveNotifiedAt, true)}`);
+  if (item.liveStatusUpdatedAt) details.push(`最后成功检查：${formatLiveTime(item.liveStatusUpdatedAt, true)}`);
+  if (!details.length) details.push('开启后每 5 分钟自动检查，可手动立即刷新');
+  return details.join('；');
+};
+
+const formatLiveTime = (value?: string, full = false) => {
+  if (!value) return '';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return '';
+  return full
+    ? date.toLocaleString('zh-CN', { hour12: false })
+    : date.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false });
+};
+
+const openLiveRoom = (item: FollowItem) => {
+  if (item.liveStatus !== 2) return;
+  const target = item.liveRoomUrl || (item.liveWebRid
+    ? `https://live.douyin.com/${encodeURIComponent(item.liveWebRid)}`
+    : `https://www.douyin.com/user/${encodeURIComponent(item.secUid || '')}`);
+  window.open(target, '_blank', 'noopener,noreferrer');
+};
+
+// 刷新当前授权账号的关注博主列表，不下载视频。
+const handleRefreshFollowList = () => {
+  if (isFollowListSyncing.value) return;
+  isFollowListSyncing.value = true;
 
   useApiStore()
-    .StartJobNow()
+    .SyncFollow()
     .then((res) => {
       if (res.code === 0) {
-        message.success('后台开始同步...根据您关注的数量，需要的时间不一定...请耐心等待');
+        message.success(res.data?.message || '关注列表更新任务已启动；这是刷新博主列表，不会下载视频');
       } else {
         message.error('同步失败：' + (res.message || '未知错误'));
       }
@@ -533,8 +887,34 @@ const handleSyncAll = () => {
       message.error('同步失败，请重试');
     })
     .finally(() => {
-      isSyncDisabled.value = false;
-      loading.value = false;
+      isFollowListSyncing.value = false;
+    });
+};
+
+// 只启动关注博主作品下载任务。
+const handleSyncFollowVideos = () => {
+  if (isFollowVideoSyncing.value) return;
+  isFollowVideoSyncing.value = true;
+  useApiStore()
+    .StartTaskSync('dy_follows')
+    .then((res) => {
+      if (res.code !== 0) {
+        message.error('启动关注视频同步失败：' + (res.message || '未知错误'));
+        return;
+      }
+      Modal.success({
+        title: '关注视频同步已启动',
+        content: `已创建 ${res.data?.count || 1} 个任务，可在任务中心查看实时进度和失败原因。`,
+        okText: '查看任务',
+        onOk: () => router.push('/tasks'),
+      });
+    })
+    .catch((err) => {
+      console.error('启动关注视频同步失败：', err);
+      message.error('启动关注视频同步失败，请重试');
+    })
+    .finally(() => {
+      isFollowVideoSyncing.value = false;
     });
 };
 
@@ -551,6 +931,10 @@ const truncateText = (text: string, maxLength: number): string => {
 // ===================== 新增功能相关 =====================
 // 打开新增弹窗
 const handleAdd = () => {
+  if (!activeTabKey.value) {
+    message.warning('请先配置并选择一个抖音授权账号');
+    return;
+  }
   // 重置表单
   addForm.value = {
     uperName: '',
@@ -561,7 +945,16 @@ const handleAdd = () => {
     secUid: '',
     mySelfId: activeTabKey.value,
     douyinNo: '',
+    signature: '',
+    uperAvatar: '',
+    enterprise: '',
   };
+  addMode.value = 'douyinNo';
+  douyinNoQuery.value = '';
+  lookupLoading.value = false;
+  lookupCompleted.value = false;
+  lookupCandidates.value = [];
+  selectedLookupSecUid.value = '';
   // 清空错误信息
   Object.keys(addFormErrors.value).forEach((key) => {
     addFormErrors.value[key as keyof typeof addFormErrors.value] = '';
@@ -575,6 +968,9 @@ const handleAdd = () => {
 // 关闭新增弹窗
 const handleAddCancel = () => {
   addModalVisible.value = false;
+  lookupCandidates.value = [];
+  selectedLookupSecUid.value = '';
+  lookupCompleted.value = false;
   // 重置表单
   addFormRef.value?.resetFields();
   Object.keys(addFormErrors.value).forEach((key) => {
@@ -587,65 +983,103 @@ const clearFormError = (field: keyof typeof addFormErrors.value) => {
   addFormErrors.value[field] = '';
 };
 
+const handleLookup = async () => {
+  if (!canLookup.value) {
+    if (lookupAccountMessage.value) message.warning(lookupAccountMessage.value);
+    return;
+  }
+
+  const account = currentAccount.value;
+  lookupLoading.value = true;
+  lookupCompleted.value = false;
+  lookupCandidates.value = [];
+  selectedLookupSecUid.value = '';
+  try {
+    const res = await useApiStore().ResolveFollowByDouyinNo({
+      cookieId: account!.cookieId!,
+      douyinNo: douyinNoQuery.value,
+    });
+    if (res.code !== 0) {
+      message.error(res.message || '查找失败，请稍后重试');
+      return;
+    }
+    lookupCandidates.value = (res.data?.candidates || []) as FollowLookupCandidate[];
+  } catch (error: any) {
+    message.error(error?.message || '查找失败，请检查网络或使用手动添加');
+  } finally {
+    lookupLoading.value = false;
+    lookupCompleted.value = true;
+  }
+};
+
+const selectLookupCandidate = (candidate: FollowLookupCandidate) => {
+  if (candidate.alreadyExists) return;
+  selectedLookupSecUid.value = candidate.secUid;
+  addForm.value.uperName = candidate.uperName || '';
+  addForm.value.uperId = candidate.uperId || '';
+  addForm.value.secUid = candidate.secUid || '';
+  addForm.value.douyinNo = candidate.douyinNo || candidate.uniqueId || candidate.shortId || '';
+  addForm.value.signature = candidate.signature || '';
+  addForm.value.uperAvatar = candidate.uperAvatar || '';
+  addForm.value.enterprise = candidate.enterprise || '';
+};
+
+const formatCount = (count?: number) => new Intl.NumberFormat('zh-CN').format(count || 0);
+
 // 提交新增表单
-const handleAddSubmit = () => {
-  // 手动校验表单
-  addFormRef.value
-    ?.validate()
-    .then(() => {
-      addFormLoading.value = true;
+const handleAddSubmit = async () => {
+  if (!canSubmitAdd.value) {
+    message.warning(addMode.value === 'manual' ? '请完整填写博主信息' : '请先查找并选择一个博主');
+    return;
+  }
 
-      // 构造提交数据
-      const submitData = {
-        mySelfId: activeTabKey.value, // 当前选中的Tab的key
-        uperId: addForm.value.uperId,
-        uperName: addForm.value.uperName,
-        savePath: addForm.value.savePath,
-        openSync: addForm.value.openSync,
-        fullSync: addForm.value.fullSync,
-        secUid: addForm.value.secUid,
-        signature: '', // 默认为空签名
-        uperAvatar: '', // 默认为空头像
-        enterprise: '', // 默认为空企业信息
-        isNoFollowed: true, // 新增的非关注博主，标记为true
-      };
-
-      // 调用新增接口
-      useApiStore()
-        .AddFollow(submitData)
-        .then((res) => {
-          if (res.code === 0) {
-            message.success('新增非关注博主成功！');
-            addModalVisible.value = false;
-            // 重新加载数据
-            quaryData.pageIndex = 0;
-            GetFollows(true);
-
-            // 更新Tab总数
-            const tabIndex = tabList.value.findIndex((tab) => tab.key === activeTabKey.value);
-            if (tabIndex !== -1) {
-              tabList.value[tabIndex].total = (tabList.value[tabIndex].total || 0) + 1;
-            }
-          } else {
-            message.error('新增失败：' + (res.message || '未知错误'));
-          }
-        })
-        .catch((err) => {
-          console.error('新增关注博主异常：', err);
-          message.error('网络异常，请重试');
-        })
-        .finally(() => {
-          addFormLoading.value = false;
-        });
-    })
-    .catch((errors) => {
-      // 处理表单校验错误
+  try {
+    await addFormRef.value?.validate();
+  } catch (validation: any) {
+    const errors = validation?.errorFields || validation || [];
+    if (Array.isArray(errors)) {
       errors.forEach((err: any) => {
-        if (err.field && addFormErrors.value.hasOwnProperty(err.field)) {
-          addFormErrors.value[err.field as keyof typeof addFormErrors.value] = err.message;
+        const field = Array.isArray(err.name) ? err.name[0] : err.field;
+        if (field && Object.prototype.hasOwnProperty.call(addFormErrors.value, field)) {
+          addFormErrors.value[field as keyof typeof addFormErrors.value] = err.errors?.[0] || err.message || '请检查输入';
         }
       });
-    });
+    }
+    return;
+  }
+
+  addFormLoading.value = true;
+  const submitData = {
+    mySelfId: activeTabKey.value,
+    uperId: addForm.value.uperId,
+    uperName: addForm.value.uperName,
+    savePath: addForm.value.savePath,
+    openSync: addForm.value.openSync,
+    fullSync: addForm.value.fullSync,
+    secUid: addForm.value.secUid,
+    douyinNo: addForm.value.douyinNo,
+    signature: addForm.value.signature,
+    uperAvatar: addForm.value.uperAvatar,
+    enterprise: addForm.value.enterprise,
+    isNoFollowed: true,
+  };
+
+  try {
+    const res = await useApiStore().AddFollow(submitData);
+    if (res.code !== 0) {
+      message.error('新增失败：' + (res.message || '未知错误'));
+      return;
+    }
+    message.success('新增非关注博主成功');
+    addModalVisible.value = false;
+    quaryData.pageIndex = 0;
+    GetFollows(true);
+  } catch (error: any) {
+    console.error('新增关注博主异常：', error);
+    message.error(error?.message ? `新增失败：${error.message}` : '网络异常，请重试');
+  } finally {
+    addFormLoading.value = false;
+  }
 };
 
 // ===================== 删除功能相关 =====================
@@ -688,6 +1122,12 @@ const handleDeleteItem = (item: FollowItem) => {
 
 const goDouyinUp = (item) => {
   window.open('https://www.douyin.com/user/' + item.secUid, '_blank', 'noopener noreferrer');
+};
+
+const viewVideos = (item: FollowItem) => {
+  const query: Record<string, string> = { author: item.uperName || '' };
+  if (item.uperId) query.authorId = item.uperId;
+  router.push({ path: '/workplace', query });
 };
 </script>
 
@@ -880,6 +1320,13 @@ const goDouyinUp = (item) => {
   font-size: 14px !important;
 }
 
+.videos-btn {
+  height: 24px !important;
+  margin-left: 6px;
+  padding: 0 5px !important;
+  vertical-align: middle;
+}
+
 .card-inner {
   position: relative;
   padding: 0px 16px !important;
@@ -958,6 +1405,111 @@ const goDouyinUp = (item) => {
   -webkit-box-orient: vertical;
   cursor: pointer;
   word-break: break-all;
+}
+
+.live-monitor-row {
+  display: flex;
+  align-items: center;
+  min-height: 36px;
+  gap: 8px;
+  margin-top: 4px;
+  color: #667085;
+  font-size: 12px;
+}
+
+.live-monitor-control {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.live-email-control {
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
+  gap: 6px;
+  padding-left: 8px;
+  border-left: 1px solid #e5e7eb;
+  white-space: nowrap;
+}
+
+.live-monitor-label {
+  color: #4e5969;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.live-monitor-hint,
+.live-checked-time {
+  color: #98a2b3;
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.live-status-badge {
+  display: inline-flex;
+  align-items: center;
+  min-height: 26px;
+  gap: 5px;
+  padding: 2px 9px;
+  border: 0;
+  border-radius: 999px;
+  font-size: 12px;
+  line-height: 20px;
+  white-space: nowrap;
+  transition: transform 0.15s ease, background-color 0.15s ease;
+}
+
+.live-status-badge.is-live {
+  background: #fff1f0;
+  color: #cf1322;
+  cursor: pointer;
+}
+
+.live-status-badge.is-live:hover {
+  background: #ffccc7;
+  transform: translateY(-1px);
+}
+
+.live-status-badge.is-offline,
+.live-status-badge.is-pending {
+  background: #f2f4f7;
+  color: #667085;
+}
+
+.live-status-badge.is-error {
+  background: #fff7e6;
+  color: #d46b08;
+}
+
+.live-status-badge:disabled {
+  cursor: default;
+}
+
+.live-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #f5222d;
+  box-shadow: 0 0 0 3px rgba(245, 34, 45, 0.14);
+  animation: live-pulse 1.6s ease-in-out infinite;
+}
+
+@keyframes live-pulse {
+  50% { opacity: 0.45; }
+}
+
+.live-refresh-btn {
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  width: 32px !important;
+  min-width: 32px !important;
+  height: 32px !important;
+  padding: 0 !important;
+  border-radius: 50% !important;
+  color: #667085 !important;
 }
 
 .card-path-sync-container {
@@ -1100,6 +1652,122 @@ const goDouyinUp = (item) => {
   margin-top: 16px;
 }
 
+.add-mode-tabs {
+  margin-top: -8px;
+}
+
+.lookup-account {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 12px;
+  color: #4e5969;
+}
+
+.lookup-account-error {
+  color: #d4380d;
+  font-size: 12px;
+}
+
+.lookup-search-row {
+  display: flex;
+  gap: 10px;
+}
+
+.lookup-search-row .ant-input-affix-wrapper {
+  flex: 1;
+}
+
+.lookup-hint,
+.manual-hint {
+  margin-top: 8px;
+  color: #86909c;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.lookup-results {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 300px;
+  margin-top: 16px;
+  overflow-y: auto;
+}
+
+.lookup-result-title {
+  color: #4e5969;
+  font-size: 13px;
+}
+
+.lookup-candidate {
+  display: flex;
+  position: relative;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 12px;
+  border: 1px solid #e5e7eb;
+  border-radius: 10px;
+  cursor: pointer;
+  transition: border-color 0.2s, background-color 0.2s;
+}
+
+.lookup-candidate:hover,
+.lookup-candidate:focus-visible {
+  border-color: #91caff;
+  outline: none;
+}
+
+.lookup-candidate.exact {
+  border-color: #91caff;
+  background: #f7fbff;
+}
+
+.lookup-candidate.selected {
+  border-color: #1677ff;
+  box-shadow: 0 0 0 2px rgba(22, 119, 255, 0.12);
+}
+
+.lookup-candidate.disabled {
+  cursor: not-allowed;
+  opacity: 0.58;
+}
+
+.lookup-candidate-main {
+  min-width: 0;
+  flex: 1;
+}
+
+.lookup-candidate-name {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-right: 48px;
+}
+
+.lookup-candidate-meta,
+.lookup-candidate-signature {
+  margin-top: 4px;
+  color: #86909c;
+  font-size: 12px;
+}
+
+.lookup-candidate-signature {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lookup-selected-mark {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  color: #1677ff;
+  font-size: 12px;
+}
+
 .form-switch-group {
   display: flex;
   flex-wrap: wrap;
@@ -1123,19 +1791,79 @@ const goDouyinUp = (item) => {
 
 /* 移动端适配 */
 @media (max-width: 768px) {
+  .dept-user-card-container {
+    min-width: 0;
+    padding: 0;
+  }
+
   .card-list-container {
-    grid-template-columns: 1fr !important;
-    gap: 20px !important;
-    max-height: calc(100vh - 180px);
+    grid-template-columns: minmax(0, 1fr) !important;
+    gap: 12px !important;
+    max-height: none;
+    overflow: visible;
+    padding: 0 0 18px;
   }
 
   .search-tab-container {
+    position: sticky;
+    z-index: 20;
+    top: 0;
     flex-direction: column;
-    align-items: flex-start;
+    align-items: stretch;
+    margin-bottom: 10px;
+    padding: 10px;
+    border: 1px solid var(--mobile-border, #e5e7eb);
+    border-radius: 16px;
+    background: var(--mobile-card, #fff);
+    box-shadow: 0 6px 20px rgba(15, 23, 42, 0.06);
+  }
+
+  .tab-wrapper {
+    width: 100%;
+    overflow: hidden;
+  }
+
+  .custom-tabs :deep(.ant-tabs-nav) {
+    margin-bottom: 8px;
   }
 
   .search-input-wrapper {
     width: 100% !important;
+  }
+
+  .search-area {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    width: 100%;
+    gap: 8px;
+  }
+
+  .filter-switch {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    min-height: 40px;
+    padding: 0 8px;
+    border-radius: 10px;
+    background: #f8f7fc;
+    color: #667085;
+    font-size: 11px;
+  }
+
+  .search-area .search-btn,
+  .search-area .sync-btn {
+    width: 100%;
+    min-width: 0;
+    margin: 0;
+  }
+
+  .search-input-wrapper {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+
+  .search-input-wrapper + .sync-btn {
+    grid-column: auto;
   }
 
   .card-inner {
@@ -1144,6 +1872,9 @@ const goDouyinUp = (item) => {
 
   .custom-card {
     height: auto !important;
+    border-radius: 16px !important;
+    background: var(--mobile-card, #fff) !important;
+    box-shadow: 0 5px 18px rgba(15, 23, 42, 0.05) !important;
   }
 
   .path-area {
@@ -1158,12 +1889,9 @@ const goDouyinUp = (item) => {
     font-size: 11px !important;
   }
 
-  .sync-btn-text {
-    display: none;
-  }
-
   .sync-btn {
-    padding: 0 12px !important;
+    padding: 0 8px !important;
+    font-size: 12px;
   }
 
   .sync-btn:disabled {
@@ -1171,17 +1899,99 @@ const goDouyinUp = (item) => {
   }
 
   .signature-text {
-    width: 250px;
+    width: 100%;
     max-height: 30px;
     line-height: 1.25;
     -webkit-line-clamp: 2;
   }
 
+  .card-main-content {
+    display: grid;
+    grid-template-columns: 48px minmax(0, 1fr);
+    column-gap: 12px;
+    row-gap: 4px;
+    min-width: 0;
+  }
+
+  .card-content {
+    display: contents;
+    min-width: 0;
+  }
+
+  .avatar-wrapper {
+    grid-column: 1;
+    grid-row: 1 / span 2;
+  }
+
+  .avatar-wrapper,
+  .ant-avatar-lg {
+    width: 48px !important;
+    height: 48px !important;
+  }
+
+  .card-name,
+  .card-desc {
+    grid-column: 2;
+    min-width: 0;
+  }
+
+  .card-name {
+    padding-right: 48px;
+  }
+
+  .card-path-sync-container {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) max-content;
+    grid-column: 1 / -1;
+    height: auto !important;
+    min-height: 34px;
+    gap: 8px;
+  }
+
+  .live-monitor-row {
+    grid-column: 1 / -1;
+    min-height: 44px;
+    flex-wrap: wrap;
+    gap: 6px;
+    padding: 2px 0;
+  }
+
+  .live-monitor-control {
+    min-height: 44px;
+  }
+
+  .live-email-control {
+    min-height: 44px;
+  }
+
+  .live-status-badge {
+    min-height: 36px;
+    padding: 6px 10px;
+  }
+
+  .live-refresh-btn {
+    width: 44px !important;
+    min-width: 44px !important;
+    height: 44px !important;
+  }
+
+  .path-area {
+    width: 100%;
+    max-width: none;
+    min-width: 0;
+  }
+
+  .sync-switch-wrapper {
+    width: auto !important;
+    min-width: 104px;
+    flex-shrink: 0;
+  }
+
   /* 移动端删除按钮调整 */
   .delete-btn {
     margin-left: 6px !important;
-    height: 22px !important;
-    width: 22px !important;
+    height: 40px !important;
+    width: 40px !important;
   }
 
   .delete-btn .anticon {
@@ -1195,6 +2005,19 @@ const goDouyinUp = (item) => {
 
   .form-switch-item {
     width: 100%;
+  }
+
+  .lookup-search-row {
+    flex-direction: column;
+  }
+
+  .lookup-results {
+    max-height: 40vh;
+  }
+
+  .videos-btn {
+    min-height: 38px !important;
+    padding: 0 10px !important;
   }
 }
 
@@ -1213,6 +2036,16 @@ html.dark-mode .dept-user-card-container .card-name {
 
 html.dark-mode .dept-user-card-container .card-desc {
   color: #9ca3af !important;
+}
+
+html.dark-mode .dept-user-card-container .live-monitor-label {
+  color: #d1d5db;
+}
+
+html.dark-mode .dept-user-card-container .live-status-badge.is-offline,
+html.dark-mode .dept-user-card-container .live-status-badge.is-pending {
+  background: #273142;
+  color: #cbd5e1;
 }
 
 html.dark-mode .dept-user-card-container .path-text {
@@ -1240,6 +2073,20 @@ html.dark-mode .dept-user-card-container .sync-btn:hover {
 
 html.dark-mode .switch-label {
   color: #d1d5db !important;
+}
+
+html.dark-mode .lookup-account,
+html.dark-mode .lookup-result-title {
+  color: #d1d5db;
+}
+
+html.dark-mode .lookup-candidate {
+  border-color: #374151;
+}
+
+html.dark-mode .lookup-candidate.exact {
+  border-color: #2563eb;
+  background: rgba(37, 99, 235, 0.08);
 }
 
 /* 黑暗模式下非关注卡片样式 */

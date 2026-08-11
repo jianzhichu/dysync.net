@@ -1,12 +1,13 @@
 {
   "name": "stepin-template",
   "private": true,
-  "version": "1.2.0-preview",
+  "version": "0.2.25",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "api": "node service/index.js",
     "build": "vue-tsc --noEmit && vite build",
+    "test:mobile-contract": "node --test tests/mobile-contract.test.mjs",
     "preview": "vite preview",
     "deploy": "yarn build && gh-pages -d dist -b pages -r https://gitee.com/stepui/stepin-template.git",
     "deploy:github": "yarn build --mode github && gh-pages -d dist -b master -r git@github.com:stepui/stepui.github.io.git",

@@ -5,7 +5,7 @@ import Components from 'unplugin-vue-components/vite';
 import { AntDesignVueResolver } from 'unplugin-vue-components/resolvers';
 import { AntdvLessPlugin, AntdvModifyVars } from 'stepin/lib/style/plugins';
 import viteCompression from 'vite-plugin-compression';
-const timestamp = new Date().getTime();
+const timestamp = Number(process.env.VITE_BUILD_TIMESTAMP || Date.now());
 const prodRollupOptions = {
   output: {
     chunkFileNames: (chunk) => {

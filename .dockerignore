@@ -1,0 +1,13 @@
+.git
+.ci
+artifacts
+app/node_modules
+app/dist
+bin
+obj
+tests/**/bin
+tests/**/obj
+db
+logs
+storage-data
+*.fpk

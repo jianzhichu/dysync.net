@@ -157,22 +157,8 @@ onMounted(() => {
 });
 
 function onLoginSuccess() {
-  if (isMobileBrowser()) router.push('/mobile');
-  else router.push('/dashboard');
+  router.push('/dashboard');
 }
-
-const isMobileBrowser = (): boolean => {
-  if (typeof navigator === 'undefined' || typeof window === 'undefined') {
-    return false;
-  }
-  const userAgent = navigator.userAgent.toLowerCase();
-  const mobileUA = /android|iphone|ipod|blackberry|windows phone|iemobile|opera mini/i.test(userAgent);
-  const isTablet = /ipad|tablet|playbook|kindle|android 3\.|android 4\.[0-3]/.test(userAgent);
-  const isTouchDevice = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
-  const isMobileScreen = window.innerWidth <= 768 && window.innerHeight <= 1024;
-
-  return (mobileUA && !isTablet && isTouchDevice) || (isMobileScreen && isTouchDevice);
-};
 
 function onLoginFail(reason: string, fields: any) {
   console.log('登录失败:', reason, fields);
@@ -182,12 +168,15 @@ function onLoginFail(reason: string, fields: any) {
 
 <style scoped lang="less">
 .login {
-  height: 100vh;
   min-height: -webkit-fill-available;
+  min-height: 100vh;
+  min-height: 100dvh;
   background: linear-gradient(135deg, #1a1a2e 0%, #16213e 50%, #0f3460 100%);
   position: relative;
-  overflow: hidden;
-  padding: 20px 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  padding: max(20px, env(safe-area-inset-top)) 0 max(20px, env(safe-area-inset-bottom));
+  overscroll-behavior: contain;
 
   &::before {
     content: '';
@@ -199,6 +188,7 @@ function onLoginFail(reason: string, fields: any) {
     top: 15%;
     left: 5%;
     filter: blur(60px);
+    pointer-events: none;
     @media (min-width: 768px) {
       width: 400px;
       height: 400px;
@@ -218,6 +208,7 @@ function onLoginFail(reason: string, fields: any) {
     bottom: 5%;
     right: 5%;
     filter: blur(40px);
+    pointer-events: none;
     @media (min-width: 768px) {
       width: 300px;
       height: 300px;
@@ -228,10 +219,15 @@ function onLoginFail(reason: string, fields: any) {
   }
 }
 
+.login > :deep(.login-box) {
+  position: relative;
+  z-index: 1;
+}
+
 @supports (bottom: env(safe-area-inset-bottom)) {
   .login {
-    padding-bottom: env(safe-area-inset-bottom);
-    padding-top: env(safe-area-inset-top);
+    padding-bottom: max(20px, env(safe-area-inset-bottom));
+    padding-top: max(20px, env(safe-area-inset-top));
   }
 }
 </style>

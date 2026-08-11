@@ -48,10 +48,15 @@ namespace dy.net.service
             var d= await _cookieRepository.FastResetCookie(id, cookie);
             if (d)
             {
-                var cookies =await _cookieRepository.GetByIdAsync(id);
-                cookies.StatusCode = 0;
-                cookies.StatusMsg = "正常";
-                await _cookieRepository.UpdateAsync(cookies);
+                var cookies = string.IsNullOrWhiteSpace(id)
+                    ? await _cookieRepository.GetAllAsync()
+                    : new List<DouyinCookie> { await _cookieRepository.GetByIdAsync(id) };
+                foreach (var item in cookies.Where(x => x != null))
+                {
+                    item.StatusCode = 0;
+                    item.StatusMsg = "正常";
+                    await _cookieRepository.UpdateAsync(item);
+                }
             }
             return d;
         }

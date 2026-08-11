@@ -164,9 +164,11 @@
           <a-input v-model:value="quaryData.followUserName" placeholder="搜索博主名称或抖音号" allow-clear @pressEnter="handleSearch" @search="handleSearch" class="follow-search-input" />
         </div>
         <div class="follow-actions">
-
-          <a-button type="primary" class="follow-btn sync-btn" @click="handleSyncAll" :disabled="isSyncDisabled">
+          <a-button class="follow-btn sync-btn" @click="handleRefreshFollowList" :loading="isFollowListSyncing" :disabled="isFollowVideoSyncing" title="刷新关注列表" aria-label="刷新关注列表">
             <SyncOutlined />
+          </a-button>
+          <a-button type="primary" class="follow-btn sync-btn" @click="handleSyncFollowVideos" :loading="isFollowVideoSyncing" :disabled="isFollowListSyncing" title="同步关注视频" aria-label="同步关注视频">
+            <VideoCameraOutlined />
           </a-button>
         </div>
       </div>
@@ -360,6 +362,7 @@
 
 <script lang="ts" setup>
 import { ref, computed, onMounted, onUnmounted, UnwrapRef, reactive, nextTick, watch } from 'vue';
+import { useRouter } from 'vue-router';
 import { message, Spin, Empty, Tooltip, Modal, Form, FormInstance } from 'ant-design-vue';
 import { useApiStore } from '@/store';
 import {
@@ -370,7 +373,10 @@ import {
   SaveOutlined,
   EditOutlined,
   DeleteOutlined,
+  VideoCameraOutlined,
 } from '@ant-design/icons-vue';
+
+const router = useRouter();
 
 // ========== 原有仪表盘类型定义 ==========
 interface Author {
@@ -468,7 +474,8 @@ const followData = ref<FollowItem[]>([]);
 const loading = ref(false);
 const noMoreData = ref(false);
 const hasMore = ref(true);
-const isSyncDisabled = ref(false);
+const isFollowListSyncing = ref(false);
+const isFollowVideoSyncing = ref(false);
 const isAddDisabled = ref(false);
 
 // 搜索参数
@@ -859,16 +866,15 @@ const uploadSyncStatus = (item: FollowItem) => {
       item.isSaving = false;
     });
 };
-// 批量同步
-const handleSyncAll = () => {
-  if (isSyncDisabled.value) return;
-  isSyncDisabled.value = true;
-  loading.value = true;
+// 刷新关注博主列表，不下载视频。
+const handleRefreshFollowList = () => {
+  if (isFollowListSyncing.value) return;
+  isFollowListSyncing.value = true;
   useApiStore()
-    .StartJobNow()
+    .SyncFollow()
     .then((res) => {
       if (res.code === 0) {
-        message.success('后台开始同步，请注意查收');
+        message.success(res.data?.message || '关注列表更新任务已启动；这是刷新博主列表，不会下载视频');
       } else {
         message.error('同步失败：' + (res.message || '未知错误'));
       }
@@ -878,8 +884,34 @@ const handleSyncAll = () => {
       message.error('同步失败，请重试');
     })
     .finally(() => {
-      isSyncDisabled.value = false;
-      loading.value = false;
+      isFollowListSyncing.value = false;
+    });
+};
+
+// 只启动关注博主作品下载任务。
+const handleSyncFollowVideos = () => {
+  if (isFollowVideoSyncing.value) return;
+  isFollowVideoSyncing.value = true;
+  useApiStore()
+    .StartTaskSync('dy_follows')
+    .then((res) => {
+      if (res.code !== 0) {
+        message.error('启动关注视频同步失败：' + (res.message || '未知错误'));
+        return;
+      }
+      Modal.success({
+        title: '关注视频同步已启动',
+        content: `已创建 ${res.data?.count || 1} 个任务，可在任务中心查看实时进度和失败原因。`,
+        okText: '查看任务',
+        onOk: () => router.push('/tasks'),
+      });
+    })
+    .catch((err) => {
+      console.error('启动关注视频同步失败：', err);
+      message.error('启动关注视频同步失败，请重试');
+    })
+    .finally(() => {
+      isFollowVideoSyncing.value = false;
     });
 };
 // 文本截断

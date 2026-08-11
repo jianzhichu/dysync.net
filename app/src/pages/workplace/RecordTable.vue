@@ -1,7 +1,17 @@
 <template>
   <div>
+    <div v-if="isMobileView" class="mobile-record-toolbar">
+      <button type="button" class="mobile-filter-trigger" :class="{ active: mobileFiltersOpen }" @click="mobileFiltersOpen = !mobileFiltersOpen">
+        <SearchOutlined />
+        <span>{{ mobileFiltersOpen ? '收起筛选' : '筛选视频' }}</span>
+      </button>
+      <button type="button" class="mobile-filter-trigger" @click="handShowDeleteVideos">
+        <DeleteOutlined />
+        <span>永久排除</span>
+      </button>
+    </div>
     <!-- 优化查询区域：调整布局，时间、博主名称、标题放一行，宽度自适应 -->
-    <div class="query-container">
+    <div v-show="!isMobileView || mobileFiltersOpen" class="query-container" :class="{ 'query-container--mobile': isMobileView }">
       <a-form layout="inline" :model="quaryData" class="query-form">
 
         <!-- 第一行：时间选择器组 + 博主名称 + 标题（合并为一行，自适应宽度） -->
@@ -16,7 +26,7 @@
           </a-form-item>
 
           <a-form-item label="博主" ref="author" name="author" class="form-item form-item-input">
-            <a-input v-model:value="quaryData.author" class="query-input" placeholder="请输入博主名称" />
+            <a-input v-model:value="quaryData.author" class="query-input" placeholder="请输入博主名称" @input="handleAuthorInput" />
           </a-form-item>
           <a-form-item label="标题" ref="title" name="title" class="form-item form-item-input">
             <a-input v-model:value="quaryData.title" class="query-input" placeholder="请输入标题" />
@@ -77,31 +87,83 @@
       </a-form>
     </div>
 
+    <div v-if="activeAuthorFilter" class="author-filter-banner">
+      <div>
+        <strong>正在查看「{{ activeAuthorLabel }}」的已同步视频</strong>
+        <span>{{ quaryData.authorId ? '已按博主 UID 精确筛选' : '旧关注数据缺少 UID，当前按名称筛选' }}</span>
+      </div>
+      <a-space>
+        <a-button size="small" @click="clearAuthorFilter">查看全部</a-button>
+        <a-button size="small" type="primary" ghost @click="returnToFollows">返回关注列表</a-button>
+      </a-space>
+    </div>
+
     <!-- 已删除视频-抽屉 -->
 
-    <a-drawer title="已删除视频" size="large" :visible="deleteVideoShow" @close="onDeleteVideoClose">
-      <template #extra>
-      </template>
-      <a-list size="small" bordered :data-source="deleteVideos">
+    <a-drawer title="永久排除的视频" size="large" :visible="deleteVideoShow" destroy-on-close @close="onDeleteVideoClose">
+      <a-alert type="info" show-icon message="这里的视频不会被后续同步下载。取消排除不会恢复已经删除的旧文件。" class="deleted-video-alert" />
+      <div class="deleted-video-toolbar">
+        <a-input-search v-model:value="exclusionKeyword" allow-clear placeholder="搜索标题、博主或作品 ID" @search="() => getDeleteViedos(1)" />
+        <a-checkbox
+          :checked="allExclusionsSelected"
+          :indeterminate="someExclusionsSelected"
+          @change="toggleAllExclusions"
+        >选择本页</a-checkbox>
+        <a-button :disabled="selectedExclusionIds.length === 0" @click="openUnexclude(selectedExclusionIds)">
+          批量取消排除（{{ selectedExclusionIds.length }}）
+        </a-button>
+      </div>
+      <a-spin :spinning="deletedLoading">
+        <a-empty v-if="!deletedLoading && deleteVideos.length === 0" description="暂无永久排除的视频" />
+        <a-list v-else size="small" bordered :data-source="deleteVideos">
         <template #renderItem="{item, index}">
           <a-list-item>
-            <!-- 新增文本容器，用于控制省略号 -->
-            <div class="delete-video-title-container">
-              <span class="delete-video-index">{{ index + 1 }}.</span>
-              <span class="delete-video-title" :title="item.videoTitle || '无标题'">
-                {{ item.videoTitle }}
-              </span>
+            <div class="deleted-video-row">
+              <a-checkbox :checked="selectedExclusionIds.includes(item.id)" @change="(event) => toggleExclusion(item.id, event.target.checked)" />
+              <div class="delete-video-title-container">
+                <span class="delete-video-index">{{ (deletedPage - 1) * deletedPageSize + index + 1 }}.</span>
+                <div class="deleted-video-text">
+                  <span class="delete-video-title" :title="item.videoTitle || '无标题'">{{ item.videoTitle || '无标题' }}</span>
+                  <small>{{ item.author || '未知博主' }} · 作品 {{ item.viedoId || '未知' }} · {{ formatDeletedDate(item.deleteTime) }}</small>
+                </div>
+              </div>
+              <a-button size="small" @click="openUnexclude([item.id])">取消排除</a-button>
             </div>
-
-            <!-- <a-button type="text" size="small" class="copy-delete-video-btn" @click="(e) => copyVideoPath(item.videoSavePath)">
-              <CopyOutlined /> 复制
-            </a-button> -->
           </a-list-item>
         </template>
-      </a-list>
+        </a-list>
+      </a-spin>
+      <a-pagination
+        v-if="deletedTotal > deletedPageSize"
+        class="deleted-video-pagination"
+        :current="deletedPage"
+        :page-size="deletedPageSize"
+        :total="deletedTotal"
+        show-less-items
+        @change="getDeleteViedos"
+      />
     </a-drawer>
+    <a-modal
+      v-model:visible="unexcludeVisible"
+      title="取消永久排除"
+      ok-text="确认"
+      cancel-text="取消"
+      :confirm-loading="unexcluding"
+      @ok="submitUnexclude"
+    >
+      <a-radio-group v-model:value="unexcludeMode" class="record-unexclude-options">
+        <a-radio value="only">
+          <strong>仅取消排除</strong>
+          <span>等待后续正常同步重新发现视频。</span>
+        </a-radio>
+        <a-radio value="restore">
+          <strong>取消排除并创建恢复任务</strong>
+          <span>立即尝试保存的下载地址和抖音回源；资料不足的旧记录仍会成功取消排除。</span>
+        </a-radio>
+      </a-radio-group>
+    </a-modal>
     <!-- 视频播放弹窗 - 保持原有 -->
-    <a-modal v-model:visible="isModalOpen" :width="900" :mask-closable="false" :footer="null" @cancel="handleCancel" :body-style="{ padding: '0', overflow: 'hidden', backgroundColor: '#fff' }" :style="{ 
+    <a-modal v-model:visible="isModalOpen" wrap-class-name="mobile-full-modal" :width="900" :mask-closable="false" :footer="null" @cancel="handleCancel" :body-style="{ padding: '0', overflow: 'hidden', backgroundColor: '#fff' }" :style="{
     borderRadius: '8px',
     maxWidth: '85vw',
     maxHeight: '80vh',
@@ -152,7 +214,7 @@
     </a-modal>
 
     <!-- 表格 - 增加复选框和操作列 -->
-    <a-table :columns="columns" :data-source="dataSource" bordered :pagination="pagination" @change="handleTableChange" :loading="loading" :row-selection="isBatchMode ? rowSelection : null" row-key="id" :sorter="true">
+    <a-table v-if="!isMobileView" :columns="columns" :data-source="dataSource" bordered :pagination="pagination" @change="handleTableChange" :loading="loading" :row-selection="isBatchMode ? rowSelection : null" row-key="id" :sorter="true" :locale="{ emptyText: emptyDescription }">
       <template #bodyCell="{ column, record }">
         <template v-if="column.dataIndex === 'videoTitle'">
           <a class="video-title-link" :title="record.videoTitle || '无标题'" @click="handleVideoClick(record)" @mouseenter="handleTitleMouseEnter" @mouseleave="handleTitleMouseLeave">
@@ -177,17 +239,62 @@
         </template>
       </template>
     </a-table>
+
+    <div v-else class="mobile-record-list">
+      <a-spin :spinning="loading">
+        <a-empty v-if="!loading && dataSource.length === 0" :description="emptyDescription" />
+        <article v-for="record in dataSource" :key="record.id" class="mobile-record-card">
+          <div class="mobile-record-card__header">
+            <a-checkbox
+              v-if="isBatchMode"
+              :checked="selectedRowKeys.includes(record.id || '')"
+              :disabled="isSyncing"
+              @change="(event) => toggleMobileSelection(record.id, event.target.checked)"
+            />
+            <button class="mobile-record-title" type="button" @click="handleVideoClick(record)">
+              {{ record.videoTitle || '无标题' }}
+            </button>
+          </div>
+          <div class="mobile-record-tags">
+            <a-tag color="blue">{{ record.viedoTypeStr || '未知类型' }}</a-tag>
+            <a-tag v-if="record.viedoCate">{{ record.viedoCate }}</a-tag>
+            <a-tag v-if="record.onlyImgOrOnlyMp3" color="orange">仅图片/音频</a-tag>
+          </div>
+          <dl class="mobile-record-meta">
+            <div><dt>博主</dt><dd>{{ record.author || '未知' }}</dd></div>
+            <div><dt>发布时间</dt><dd>{{ record.createTimeStr || '未知' }}</dd></div>
+            <div><dt>同步时间</dt><dd>{{ record.syncTimeStr || '未知' }}</dd></div>
+            <div><dt>存储路径</dt><dd class="path-value">{{ formatPathSeparator(record.videoSavePath) || '未记录' }}</dd></div>
+          </dl>
+          <div class="mobile-record-actions">
+            <a-button size="small" @click="handleReDownload(record)" :disabled="isSyncing"><SyncOutlined />重新同步</a-button>
+            <a-button size="small" @click="handleShare(record)" :disabled="!record.id || record.onlyImgOrOnlyMp3"><ShareAltOutlined />分享</a-button>
+            <a-button size="small" danger @click="handleDelete(record)" :disabled="!record.id"><DeleteOutlined />删除</a-button>
+          </div>
+        </article>
+        <a-pagination
+          v-if="pagination.total > 0"
+          class="mobile-record-pagination"
+          simple
+          :current="pagination.current"
+          :page-size="pagination.defaultPageSize"
+          :total="pagination.total"
+          @change="handleMobilePageChange"
+        />
+      </a-spin>
+    </div>
   </div>
 </template>
 
 <script lang="ts" setup>
-import { reactive, ref, onMounted, nextTick, watch, computed } from 'vue';
+import { reactive, ref, onMounted, onBeforeUnmount, nextTick, watch, computed } from 'vue';
 import { useApiStore } from '@/store';
 import type { UnwrapRef } from 'vue';
 import dayjs, { Dayjs } from 'dayjs';
 import locale from 'ant-design-vue/es/date-picker/locale/zh_CN';
 import { message, Modal } from 'ant-design-vue';
 import CryptoJS from 'crypto-js';
+import { useRoute, useRouter } from 'vue-router';
 import {
   SearchOutlined,
   SyncOutlined,
@@ -196,6 +303,9 @@ import {
   CopyOutlined,
   DeleteOutlined,
 } from '@ant-design/icons-vue';
+
+const route = useRoute();
+const router = useRouter();
 
 // 类型定义
 type RangeValue = [Dayjs, Dayjs];
@@ -212,6 +322,7 @@ interface DataItem {
   videoSavePath: string;
   createTimeStr?: string; // 发布时间
   isMergeVideo?: boolean;
+  onlyImgOrOnlyMp3?: boolean;
 }
 
 // 📌 新增：排序参数类型定义
@@ -242,6 +353,15 @@ dayjs.locale('zh-cn');
 // 批量操作相关状态
 const isBatchMode = ref(false); // 批量操作开关状态
 const selectedRowKeys = ref<string[]>([]); // 选中的行ID集合
+const isMobileView = ref(window.innerWidth <= 768);
+const updateMobileView = () => (isMobileView.value = window.innerWidth <= 768);
+const mobileFiltersOpen = ref(false);
+const toggleMobileSelection = (id: string | undefined, checked: boolean) => {
+  if (!id) return;
+  selectedRowKeys.value = checked
+    ? Array.from(new Set([...selectedRowKeys.value, id]))
+    : selectedRowKeys.value.filter((key) => key !== id);
+};
 // 📌 新增：排序状态管理
 const sortParams = ref<SortParam>({
   field: 'syncTime', // 默认排序字段（发布时间）
@@ -395,6 +515,9 @@ watch(isBatchMode, (isOpen) => {
 const loading = ref(false);
 const showImageViedo = ref(true);
 const dataSource = ref<DataItem[]>([]); // 直接用 ref 数组存储表格数据，减少响应式嵌套
+const routeAuthorName = ref('');
+const cookiesReady = ref(false);
+let suppressAuthorRouteWatch = false;
 
 // 查询参数
 const value1 = ref<RangeValue>();
@@ -420,6 +543,50 @@ const quaryData: UnwrapRef<QuaryParam> = reactive({
   sortOrder: 'desc', // 📌 默认降序
   cookieId: '',
 });
+const activeAuthorFilter = computed(() => !!quaryData.authorId || !!routeAuthorName.value);
+const activeAuthorLabel = computed(() => routeAuthorName.value || quaryData.author || quaryData.authorId || '该博主');
+const emptyDescription = computed(() => activeAuthorFilter.value
+  ? `「${activeAuthorLabel.value}」暂无已同步视频`
+  : '暂无同步记录');
+
+const queryText = (value: unknown) => Array.isArray(value) ? String(value[0] || '') : String(value || '');
+const applyAuthorRoute = () => {
+  const authorId = queryText(route.query.authorId).trim();
+  const author = queryText(route.query.author).trim();
+  quaryData.authorId = authorId;
+  routeAuthorName.value = author;
+  // 有 UID 时只把名称用于界面提示，避免博主改名后名称条件误伤精确查询。
+  quaryData.author = authorId ? '' : author;
+  pagination.value.current = 1;
+};
+
+const removeAuthorQuery = async () => {
+  const query = { ...route.query };
+  delete query.authorId;
+  delete query.author;
+  await router.replace({ path: route.path, query });
+};
+
+const handleAuthorInput = () => {
+  if (!quaryData.authorId && !routeAuthorName.value) return;
+  quaryData.authorId = '';
+  routeAuthorName.value = '';
+  suppressAuthorRouteWatch = true;
+  void removeAuthorQuery().finally(() => { suppressAuthorRouteWatch = false; });
+};
+
+const clearAuthorFilter = async () => {
+  quaryData.author = '';
+  quaryData.authorId = '';
+  routeAuthorName.value = '';
+  pagination.value.current = 1;
+  suppressAuthorRouteWatch = true;
+  try { await removeAuthorQuery(); }
+  finally { suppressAuthorRouteWatch = false; }
+  GetRecords();
+};
+
+const returnToFollows = () => router.push('/follow');
 
 // 分页配置
 const pagination = ref({
@@ -500,6 +667,7 @@ const handleTitleMouseLeave = (e: Event) => {
 // -------------------------- 核心业务方法 --------------------------
 /** 查询表格数据 */
 const GetRecords = () => {
+  if (isMobileView.value) mobileFiltersOpen.value = false;
   loading.value = true;
   quaryData.pageIndex = pagination.value.current;
   quaryData.pageSize = pagination.value.defaultPageSize;
@@ -577,13 +745,21 @@ const handleTableChange = (paginationObj: any, filters: any, sorter: any) => {
   GetRecords();
 };
 
+const handleMobilePageChange = (page: number, pageSize: number) => {
+  pagination.value.current = page;
+  pagination.value.defaultPageSize = pageSize;
+  selectedRowKeys.value = [];
+  GetRecords();
+};
+
 const cookies = ref([]);
 const getCookies = () => {
   useApiStore()
     .CookiePageList({})
     .then((res) => {
-      if (res.data.data.length > 0) {
-        cookies.value = res.data.data.map((item) => {
+      const records = res.data?.data || [];
+      if (records.length > 0) {
+        cookies.value = records.map((item) => {
           return {
             value: item['id'] ?? '',
             label: item['userName'] ?? '',
@@ -593,10 +769,10 @@ const getCookies = () => {
           value: '', // 全部对应的 value 为空字符串
           label: '全部', // 显示的文本，可根据需求修改
         });
-
-        quaryData.cookieId = cookies.value[0].value;
-        GetRecords();
       }
+      quaryData.cookieId = '';
+      cookiesReady.value = true;
+      GetRecords();
     });
 };
 
@@ -655,8 +831,8 @@ const onViedoTypeChanged = () => {
 // -------------------------- 视频播放相关方法 --------------------------
 /** 点击视频标题播放 */
 const handleVideoClick = (record: DataItem) => {
-  if (record.isMergeVideo && record.videoSavePath.length == 0) {
-    message.warning('图文视频配置：不下载视频，所有没有可播放的视频');
+  if (record.onlyImgOrOnlyMp3 || (record.isMergeVideo && !record.videoSavePath?.length)) {
+    message.warning('该记录只保存了图片或音频，没有可播放的视频');
     return;
   }
   // 保存当前视频信息
@@ -825,19 +1001,71 @@ const handleBatchDelete = () => {
 const deleteVideoShow = ref(false);
 const handShowDeleteVideos = () => {
   deleteVideoShow.value = true;
-  getDeleteViedos();
+  getDeleteViedos(1);
 };
 
-const deleteVideos = ref([]);
-const getDeleteViedos = () => {
-  useApiStore()
-    .GetDeleteViedos()
-    .then((res) => {
-      deleteVideos.value = res.data;
-    });
+const deleteVideos = ref<any[]>([]);
+const deletedLoading = ref(false);
+const deletedPage = ref(1);
+const deletedPageSize = 20;
+const deletedTotal = ref(0);
+const exclusionKeyword = ref('');
+const selectedExclusionIds = ref<string[]>([]);
+const unexcludeVisible = ref(false);
+const unexcludeMode = ref<'only' | 'restore'>('only');
+const pendingUnexcludeIds = ref<string[]>([]);
+const unexcluding = ref(false);
+const allExclusionsSelected = computed(() => deleteVideos.value.length > 0 && deleteVideos.value.every(item => selectedExclusionIds.value.includes(item.id)));
+const someExclusionsSelected = computed(() => !allExclusionsSelected.value && deleteVideos.value.some(item => selectedExclusionIds.value.includes(item.id)));
+const getDeleteViedos = async (page = deletedPage.value) => {
+  deletedPage.value = page;
+  deletedLoading.value = true;
+  try {
+    const res = await useApiStore().VideoExclusions({ pageIndex: page, pageSize: deletedPageSize, keyword: exclusionKeyword.value });
+    if (res.code !== 0) throw new Error(res.message || '获取永久排除列表失败');
+    deleteVideos.value = res.data.items || [];
+    deletedTotal.value = res.data.totalCount || 0;
+    selectedExclusionIds.value = [];
+  } catch (error: any) {
+    message.error(error?.message || '获取永久排除列表失败');
+  } finally {
+    deletedLoading.value = false;
+  }
 };
-const onDeleteVideoClose = (e) => {
+const toggleExclusion = (id: string, checked: boolean) => {
+  selectedExclusionIds.value = checked
+    ? Array.from(new Set([...selectedExclusionIds.value, id]))
+    : selectedExclusionIds.value.filter(item => item !== id);
+};
+const toggleAllExclusions = (event: any) => {
+  const pageIds = deleteVideos.value.map(item => item.id);
+  selectedExclusionIds.value = event.target.checked
+    ? Array.from(new Set([...selectedExclusionIds.value, ...pageIds]))
+    : selectedExclusionIds.value.filter(id => !pageIds.includes(id));
+};
+const openUnexclude = (ids: string[]) => {
+  pendingUnexcludeIds.value = [...ids];
+  unexcludeMode.value = 'only';
+  unexcludeVisible.value = true;
+};
+const submitUnexclude = async () => {
+  unexcluding.value = true;
+  try {
+    const res = await useApiStore().UnexcludeVideos(pendingUnexcludeIds.value, unexcludeMode.value === 'restore');
+    if (res.code !== 0) throw new Error(res.message || '取消排除失败');
+    message.success(`${res.data.message || '已取消永久排除'}${res.data.taskId ? ' 可在任务中心查看进度。' : ''}`);
+    unexcludeVisible.value = false;
+    await getDeleteViedos(deletedPage.value);
+  } catch (error: any) {
+    message.error(error?.message || '取消排除失败');
+  } finally {
+    unexcluding.value = false;
+  }
+};
+const formatDeletedDate = (value?: string) => value ? dayjs(value).format('YYYY-MM-DD HH:mm') : '未知时间';
+const onDeleteVideoClose = () => {
   deleteVideoShow.value = false;
+  selectedExclusionIds.value = [];
 };
 
 const reDownload = (param: object) => {
@@ -1037,8 +1265,23 @@ const copyVideoPath = (path?: string) => {
 
 // -------------------------- 页面初始化 --------------------------
 onMounted(() => {
+  window.addEventListener('resize', updateMobileView);
+  applyAuthorRoute();
   // getConfig();
   getCookies();
+});
+
+watch(
+  () => [route.query.authorId, route.query.author],
+  () => {
+    if (suppressAuthorRouteWatch) return;
+    applyAuthorRoute();
+    if (cookiesReady.value) GetRecords();
+  }
+);
+
+onBeforeUnmount(() => {
+  window.removeEventListener('resize', updateMobileView);
 });
 </script>
 
@@ -1227,6 +1470,90 @@ onMounted(() => {
 }
 
 @media (max-width: 768px) {
+  .mobile-record-toolbar {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+    margin: 0 0 10px;
+  }
+
+  .mobile-filter-trigger {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 44px;
+    gap: 8px;
+    border: 1px solid var(--mobile-border, #e5e7eb);
+    border-radius: 12px;
+    background: var(--mobile-card, #fff);
+    color: var(--mobile-text, #334155);
+    font-weight: 600;
+  }
+
+  .mobile-filter-trigger.active {
+    border-color: #b794f4;
+    background: #f7f2ff;
+    color: #722ed1;
+  }
+
+  .query-container--mobile {
+    margin-bottom: 10px;
+    padding: 12px;
+    border: 1px solid var(--mobile-border, #e5e7eb);
+    border-radius: 14px;
+    background: var(--mobile-card, #fff);
+    box-shadow: 0 6px 20px rgba(15, 23, 42, 0.05);
+  }
+
+  .query-container--mobile .form-main-row,
+  .query-container--mobile .form-actions-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    width: 100%;
+    gap: 8px;
+    overflow: visible;
+  }
+
+  .query-container--mobile :deep(.ant-form-item),
+  .query-container--mobile .form-item,
+  .query-container--mobile .form-item-date,
+  .query-container--mobile .form-item-input,
+  .query-container--mobile .radio-group-item,
+  .query-container--mobile .batch-operation-item,
+  .query-container--mobile .button-group-item,
+  .query-container--mobile .delete-btn-2-wrapper {
+    width: 100% !important;
+    min-width: 0 !important;
+    margin: 0 !important;
+  }
+
+  .query-container--mobile .range-picker,
+  .query-container--mobile .query-input,
+  .query-container--mobile :deep(.ant-select) {
+    width: 100% !important;
+    min-width: 0 !important;
+  }
+
+  .query-container--mobile .video-type-radio {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    width: 100%;
+  }
+
+  .query-container--mobile .video-type-radio :deep(.ant-radio-button-wrapper) {
+    overflow: hidden;
+    padding: 0 6px;
+    text-align: center;
+    text-overflow: ellipsis;
+  }
+
+  .query-container--mobile .query-button,
+  .query-container--mobile .delete-button-2,
+  .query-container--mobile .button-group {
+    width: 100%;
+    margin: 0 !important;
+  }
+
   .form-item-date,
   .form-item-input {
     flex: 1 1 100%; /* 占满整行 */
@@ -1521,6 +1848,65 @@ onMounted(() => {
 }
 
 /* 已删除视频 - 列表项布局优化 */
+.deleted-video-alert {
+  margin-bottom: 14px;
+}
+
+.deleted-video-toolbar {
+  display: grid;
+  grid-template-columns: minmax(220px, 1fr) auto auto;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.deleted-video-row {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  gap: 10px;
+}
+
+.deleted-video-text {
+  display: grid;
+  min-width: 0;
+  flex: 1;
+}
+
+.deleted-video-text small {
+  overflow: hidden;
+  margin-top: 2px;
+  color: #8c8c8c;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.deleted-video-pagination {
+  margin-top: 16px;
+  text-align: right;
+}
+
+.record-unexclude-options {
+  display: grid;
+  gap: 16px;
+  width: 100%;
+}
+
+.record-unexclude-options .ant-radio-wrapper {
+  align-items: flex-start;
+  white-space: normal;
+}
+
+.record-unexclude-options strong,
+.record-unexclude-options span {
+  display: block;
+}
+
+.record-unexclude-options span {
+  margin-top: 3px;
+  color: #64748b;
+}
+
 :deep(.ant-list-item) {
   display: flex !important;
   align-items: center !important;
@@ -1578,8 +1964,181 @@ onMounted(() => {
   border-radius: 4px !important;
 }
 
+.mobile-record-list {
+  padding: 0 10px 24px;
+}
+
+.mobile-record-card {
+  margin-bottom: 12px;
+  padding: 14px;
+  border: 1px solid #e8e8e8;
+  border-radius: 16px;
+  background: var(--mobile-card, #fff);
+  box-shadow: 0 3px 14px rgba(15, 23, 42, 0.06);
+}
+
+.mobile-record-card__header {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.mobile-record-title {
+  flex: 1;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--mobile-text, #172033);
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.45;
+  text-align: left;
+}
+
+.mobile-record-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+.mobile-record-meta {
+  margin: 12px 0;
+}
+
+.mobile-record-meta > div {
+  display: grid;
+  grid-template-columns: 68px minmax(0, 1fr);
+  gap: 8px;
+  padding: 3px 0;
+  font-size: 12px;
+}
+
+.mobile-record-meta dt {
+  color: #8c8c8c;
+}
+
+.mobile-record-meta dd {
+  min-width: 0;
+  margin: 0;
+  color: #334155;
+}
+
+.mobile-record-meta .path-value {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mobile-record-actions {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+@media (max-width: 380px) {
+  .mobile-record-actions { grid-template-columns: 1fr; }
+}
+
+.mobile-record-pagination {
+  display: flex;
+  justify-content: center;
+  margin-top: 16px;
+}
+
+.author-filter-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin: 0 0 12px;
+  padding: 10px 14px;
+  border: 1px solid #91caff;
+  border-radius: 8px;
+  background: #e6f4ff;
+}
+
+.author-filter-banner > div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.author-filter-banner span {
+  color: #64748b;
+  font-size: 12px;
+}
+
 /* 可选：适配移动端，优化小屏幕显示 */
 @media (max-width: 768px) {
+  .author-filter-banner {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .author-filter-banner :deep(.ant-space) {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .deleted-video-toolbar {
+    grid-template-columns: 1fr;
+  }
+
+  .deleted-video-row {
+    align-items: flex-start;
+  }
+
+  .deleted-video-row > .ant-btn {
+    flex: 0 0 auto;
+  }
+
+  .query-container {
+    margin: 8px 0 12px;
+    padding: 10px;
+  }
+
+  .form-main-row,
+  .form-actions-row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .form-item,
+  .form-item-date,
+  .form-item-input,
+  .radio-group-item,
+  .batch-operation-item,
+  .button-group-item,
+  .delete-btn-2-wrapper {
+    width: 100% !important;
+    min-width: 0 !important;
+    margin: 0 0 8px !important;
+  }
+
+  .range-picker,
+  .query-input,
+  .form-actions-row .ant-select {
+    width: 100% !important;
+    min-width: 0 !important;
+  }
+
+  .video-type-radio {
+    flex-wrap: nowrap;
+    width: 100%;
+    padding-bottom: 4px;
+    overflow-x: auto;
+  }
+
+  .video-type-radio .ant-radio-button-wrapper {
+    flex: 0 0 auto;
+  }
+
+  .query-button,
+  .delete-button-2 {
+    width: 100%;
+  }
+
   .delete-video-title-container {
     margin-right: 12px;
   }
@@ -1605,5 +2164,24 @@ onMounted(() => {
 
 html.dark-mode .ant-table-column-sort {
   background: #161627;
+}
+
+html.dark-mode .mobile-record-card {
+  border-color: #33354a;
+  background: #1a1a2e;
+}
+
+html.dark-mode .mobile-record-meta dd {
+  color: rgba(255, 255, 255, 0.86);
+}
+
+html.dark-mode .author-filter-banner {
+  border-color: #15395b;
+  background: #111d2c;
+  color: rgba(255, 255, 255, 0.88);
+}
+
+html.dark-mode .author-filter-banner span {
+  color: rgba(255, 255, 255, 0.58);
 }
 </style>

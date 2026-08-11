@@ -1,6 +1,223 @@
 <template>
   <a-card :bordered="false" :body-style="{ padding: '10px' }">
     <a-form :model="formState" :label-col="labelCol" :rules="rules" :wrapper-col="wrapperCol" ref="formRef" label-align="right">
+      <div class="form-section storage-section">
+        <div class="section-heading">
+          <div>
+            <h3>媒体存储</h3>
+            <p>新内容可保存在本机，或通过 OpenList 的服务端复制写入远端。切换模式不会自动移动历史文件。</p>
+          </div>
+          <a-tag :color="storageForm.storageType === 2 ? 'purple' : 'blue'">
+            当前选择：{{ storageForm.storageType === 2 ? 'OpenList' : '本地存储' }}
+          </a-tag>
+        </div>
+        <a-alert
+          v-if="storageForm.requiresCutover"
+          type="warning"
+          show-icon
+          class="storage-alert"
+          message="检测到历史 WebDAV 配置或记录"
+          description="WebDAV 已停止作为新写入目标。下方配置已尽量从旧地址带入；完成 OpenList 全链路测试并启用后，再手动执行存储接管。"
+        />
+        <div v-if="storageInventory" class="storage-inventory">
+          <div><span>全部视频记录</span><strong>{{ storageInventory.totalRecordCount }}</strong></div>
+          <div><span>本地记录</span><strong>{{ storageInventory.localRecordCount }}</strong><small>{{ formatBytes(storageInventory.localDeclaredBytes) }}</small></div>
+          <div :class="{ danger: storageInventory.webDavRecordCount > 0 }"><span>待接管 WebDAV</span><strong>{{ storageInventory.webDavRecordCount }}</strong><small>{{ formatBytes(storageInventory.webDavDeclaredBytes) }}</small></div>
+          <div><span>OpenList 记录</span><strong>{{ storageInventory.openListRecordCount ?? 0 }}</strong><small>{{ formatBytes(storageInventory.openListDeclaredBytes) }}</small></div>
+          <div :class="{ danger: storageInventory.otherStorageRecordCount > 0 }">
+            <span>不在当前存储</span><strong>{{ storageInventory.otherStorageRecordCount }}</strong>
+          </div>
+        </div>
+        <a-alert v-if="storageInventory?.otherStorageRecordCount > 0" type="warning" show-icon class="storage-alert"
+          :message="`还有 ${storageInventory.otherStorageRecordCount} 条记录不在当前存储`"
+          description="OpenList 迁移会优先直接接管同一实例中的历史 WebDAV 文件；本地记录使用中转目录复制。失败项保留原记录和原文件。" />
+        <div class="storage-inventory-actions">
+          <a-button size="small" :loading="loadingStorageInventory" @click="loadStorageInventory">刷新记录统计</a-button>
+        </div>
+        <a-form-item label="存储模式">
+          <a-radio-group v-model:value="storageForm.storageType" button-style="solid" class="storage-mode-selector">
+            <a-radio-button :value="0">本地存储</a-radio-button>
+            <a-radio-button :value="2">OpenList 原生 API</a-radio-button>
+          </a-radio-group>
+        </a-form-item>
+        <template v-if="storageForm.storageType === 2">
+          <div class="path-flow" aria-label="OpenList 文件流向">
+            <div><strong>1. 本地落盘</strong><span>应用先完整写入本地中转目录</span></div>
+            <div><strong>2. 源挂载可见</strong><span>OpenList 在源挂载目录看到同一文件</span></div>
+            <div><strong>3. 服务端复制</strong><span>OpenList 将文件原子提升到目标基础目录</span></div>
+          </div>
+          <a-form-item label="OpenList 地址" required>
+            <a-input v-model:value="storageForm.endpoint" placeholder="例如 http://192.168.1.2:5244（不要填写 /dav）" />
+          </a-form-item>
+          <a-form-item label="用户名" required>
+            <a-input v-model:value="storageForm.userName" autocomplete="username" maxlength="500" />
+          </a-form-item>
+          <a-form-item label="密码" required>
+            <a-input-password v-model:value="storageForm.password" autocomplete="new-password" :placeholder="storageForm.hasPassword ? '留空表示继续使用已保存密码' : '请输入 OpenList 密码'" />
+          </a-form-item>
+          <a-form-item label="本地中转目录" required>
+            <a-input v-model:value="storageForm.localStagingPath" placeholder="fnOS 数据目录中的绝对路径，例如 /vol1/.../openlist-staging" />
+            <div class="field-help">必须是应用可写的本地绝对路径，不是 OpenList 路径。</div>
+          </a-form-item>
+          <a-form-item label="源挂载目录" required>
+            <div class="path-input-row">
+              <a-input v-model:value="storageForm.sourcePath" placeholder="例如 /dysync-staging" />
+              <a-button :disabled="!canBrowseOpenList" @click="openDirectoryBrowser('sourcePath')"><FolderOpenOutlined />浏览</a-button>
+            </div>
+            <div class="field-help">该 OpenList 目录必须映射到上面的本地中转目录；两边任务子目录与文件名保持一致。</div>
+          </a-form-item>
+          <a-form-item label="目标基础目录" required>
+            <div class="path-input-row">
+              <a-input v-model:value="storageForm.basePath" placeholder="例如 /yidongpan/视频平台同步" />
+              <a-button :disabled="!canBrowseOpenList" @click="openDirectoryBrowser('basePath')"><FolderOpenOutlined />浏览</a-button>
+            </div>
+            <div class="field-help">账号中的收藏、喜欢、关注等相对路径都会追加在这里；不会追加到抖音授权路径之前。</div>
+          </a-form-item>
+          <a-form-item label="连接状态">
+            <div class="connection-state" :class="{ ok: storageTestOk }" aria-live="polite">
+              <a-tag :color="storageTestOk ? 'success' : 'default'">{{ storageTestOk ? '完整链路通过' : '需要测试' }}</a-tag>
+              <span>{{ storageForm.lastTestMessage || '将验证登录、源挂载可见、服务端复制、Range 读取和删除。' }}</span>
+            </div>
+          </a-form-item>
+        </template>
+        <a-form-item class="storage-actions">
+          <a-space wrap>
+            <a-button v-if="storageForm.storageType === 2" :loading="testingStorage" :disabled="savingStorage" @click="testStorage">测试完整复制链路</a-button>
+            <a-button type="primary" :loading="savingStorage" :disabled="testingStorage" @click="saveStorage">
+              {{ storageForm.storageType === 2 ? '测试并启用 OpenList' : '启用本地存储' }}
+            </a-button>
+          </a-space>
+        </a-form-item>
+      </div>
+      <div class="form-section email-section">
+        <h3 class="section-title">邮箱通知</h3>
+        <a-alert
+          type="info"
+          show-icon
+          class="storage-alert"
+          message="用于关注博主开播通知。只有博主卡片同时开启“直播监测”和“开播邮件”时才会发送；同一场直播只发送一次。"
+        />
+        <a-form-item label="启用邮件通知">
+          <a-switch v-model:checked="emailForm.enabled" />
+        </a-form-item>
+        <a-form-item label="SMTP 服务器" required>
+          <div class="email-server-row">
+            <a-input v-model:value="emailForm.host" placeholder="例如 smtp.qq.com" />
+            <a-input-number v-model:value="emailForm.port" :min="1" :max="65535" placeholder="端口" />
+            <a-select v-model:value="emailForm.securityMode" :options="emailSecurityOptions" />
+          </div>
+        </a-form-item>
+        <a-form-item label="SMTP 用户名">
+          <a-input v-model:value="emailForm.userName" autocomplete="username" placeholder="通常为完整邮箱地址" />
+        </a-form-item>
+        <a-form-item label="密码/授权码">
+          <a-input-password
+            v-model:value="emailForm.password"
+            autocomplete="new-password"
+            :placeholder="emailForm.hasPassword ? '留空表示继续使用已保存密码' : '请输入邮箱授权码'"
+          />
+        </a-form-item>
+        <a-form-item label="发件邮箱" required>
+          <a-input v-model:value="emailForm.fromAddress" placeholder="例如 name@example.com" />
+        </a-form-item>
+        <a-form-item label="发件人名称">
+          <a-input v-model:value="emailForm.fromName" placeholder="dysync.net" maxlength="200" />
+        </a-form-item>
+        <a-form-item label="收件邮箱" required>
+          <a-textarea v-model:value="emailForm.recipients" :rows="3" placeholder="多个邮箱用逗号、分号或换行分隔，最多 20 个" />
+        </a-form-item>
+        <a-form-item label="测试状态">
+          <a-tag :color="emailForm.lastTestedAt ? 'success' : 'default'">{{ emailForm.lastTestMessage || '尚未测试' }}</a-tag>
+        </a-form-item>
+        <a-form-item class="storage-actions">
+          <a-space wrap>
+            <a-button :loading="testingEmail" @click="testEmail">发送测试邮件</a-button>
+            <a-button type="primary" :loading="savingEmail" @click="saveEmail">保存邮箱设置</a-button>
+          </a-space>
+        </a-form-item>
+      </div>
+      <div class="form-section migration-section">
+        <h3 class="section-title">存储迁移</h3>
+        <a-alert type="warning" show-icon class="storage-alert"
+          message="迁移始终由你手动启动"
+          description="先测试并启用 OpenList，再预检和创建任务。升级、保存配置、启用 OpenList 都不会自动迁移或删除旧文件。历史 WebDAV 文件若在同一 OpenList 中可见，会校验后直接接管。" />
+        <div class="migration-toolbar">
+          <div class="migration-toolbar__primary">
+            <a-button :disabled="storageForm.storageType !== 2" :loading="preflighting" @click="runMigrationPreflight">迁移预检</a-button>
+            <label class="concurrency-control"><span>并发数</span><a-select v-model:value="migrationConcurrency" :options="concurrencyOptions" /></label>
+            <a-button type="primary" :disabled="!migrationPreflight?.canStart" :loading="creatingMigration" @click="confirmCreateMigration">创建任务</a-button>
+          </div>
+          <div class="migration-toolbar__secondary">
+            <router-link to="/tasks"><a-button>前往任务中心</a-button></router-link>
+            <a-button danger @click="failedRemovalModal?.open()">删除全部迁移失败记录</a-button>
+            <a-button :loading="archivingMigrationHistory" @click="confirmArchiveMigrationHistory">隐藏已结束历史</a-button>
+          </div>
+        </div>
+        <a-descriptions v-if="migrationPreflight" size="small" bordered class="migration-summary" :column="{ xs: 1, sm: 2, md: 4 }">
+          <a-descriptions-item label="待接管记录">{{ migrationPreflight.recordCount }}</a-descriptions-item>
+          <a-descriptions-item label="本地记录">{{ migrationPreflight.localRecordCount }}</a-descriptions-item>
+          <a-descriptions-item label="历史 WebDAV">{{ migrationPreflight.legacyWebDavRecordCount }}</a-descriptions-item>
+          <a-descriptions-item label="可直接接管">{{ migrationPreflight.adoptableCount }}</a-descriptions-item>
+          <a-descriptions-item label="需复制/回源">{{ migrationPreflight.transferRequiredCount }}</a-descriptions-item>
+          <a-descriptions-item label="本地可读">{{ migrationPreflight.readableFileCount }}</a-descriptions-item>
+          <a-descriptions-item label="缺失">{{ migrationPreflight.missingFileCount }}</a-descriptions-item>
+          <a-descriptions-item label="总大小">{{ formatBytes(migrationPreflight.totalBytes) }}</a-descriptions-item>
+          <a-descriptions-item label="无效 Cookie">{{ migrationPreflight.invalidCookieCount }}</a-descriptions-item>
+          <a-descriptions-item label="未配置路径">{{ migrationPreflight.missingTargetPathCount }}</a-descriptions-item>
+          <a-descriptions-item label="路径冲突">{{ migrationPreflight.conflictCount }}</a-descriptions-item>
+          <a-descriptions-item label="目标容量">未知</a-descriptions-item>
+        </a-descriptions>
+        <a-alert v-for="error in migrationPreflight?.errors || []" :key="error" type="error" show-icon class="migration-message" :message="error" />
+        <a-alert v-for="warning in migrationPreflight?.warnings || []" :key="warning" type="warning" show-icon class="migration-message" :message="warning" />
+
+        <div v-if="migrationDetail?.task" class="migration-task">
+          <div class="migration-task-head">
+            <div>
+              <a-tag :color="migrationStatusColor">{{ migrationDetail.statusText }}</a-tag>
+              <span class="migration-task-id">任务 {{ migrationDetail.task.id }}</span>
+            </div>
+            <span>{{ migrationDetail.task.successCount + migrationDetail.task.failedCount + (migrationDetail.task.removedCount || 0) }}/{{ migrationDetail.task.totalCount }}</span>
+          </div>
+          <div class="migration-counts">
+            <span>成功 {{ migrationDetail.task.successCount }}</span>
+            <span>警告 {{ migrationDetail.task.warningCount }}</span>
+            <span>失败 {{ migrationDetail.task.failedCount }}</span>
+            <span>等待 {{ migrationDetail.task.pendingCount }}</span>
+            <span v-if="migrationDetail.task.removedCount">已删记录 {{ migrationDetail.task.removedCount }}</span>
+          </div>
+          <div v-if="migrationDetail.currentFile" class="migration-current" :title="migrationDetail.currentFile">当前：{{ migrationDetail.currentFile }}</div>
+          <a-alert v-if="migrationDetail.task.errorMessage" type="warning" show-icon class="migration-message" :message="migrationDetail.task.errorMessage" />
+          <a-space wrap class="migration-actions">
+            <a-button v-if="migrationDetail.canPause" @click="migrationAction('pause')">暂停</a-button>
+            <a-button v-if="migrationDetail.canResume" type="primary" @click="migrationAction('resume')">恢复</a-button>
+            <a-button v-if="migrationDetail.canCancel" danger @click="confirmMigrationAction('cancel', '确认取消该迁移任务？已成功项不会自动回滚。')">取消</a-button>
+            <a-button v-if="migrationDetail.canRetryFailed" @click="migrationAction('retry-failed')">重试失败项</a-button>
+            <a-button v-if="migrationDetail.canRollback" @click="confirmMigrationAction('rollback', '确认整批回滚？本地来源会验证旧主媒体，WebDAV 来源会验证原远端文件，然后恢复原记录。')">整批回滚</a-button>
+            <a-button v-if="migrationDetail.canCleanup" danger @click="confirmMigrationAction('cleanup', '确认清理迁移成功项的旧本地文件？WebDAV 直接接管项不会删除同一远端媒体。清理后不能回滚。')">清理成功项</a-button>
+            <a-button v-if="migrationDetail.canArchive" @click="confirmMigrationAction('archive', '确认隐藏该迁移历史？视频记录、文件和失败条目不会被删除。')">隐藏历史</a-button>
+          </a-space>
+
+          <div class="migration-list-tools">
+            <strong>条目</strong>
+            <a-select v-model:value="migrationStageFilter" allow-clear placeholder="全部状态" style="width: 150px" :options="migrationStageOptions" @change="loadMigrationItems(1)" />
+          </div>
+          <a-list size="small" bordered :data-source="migrationItems" class="migration-list">
+            <template #renderItem="{ item }">
+              <a-list-item>
+                <div class="migration-item">
+                  <div class="migration-item-main">
+                    <a-tag :color="itemStageColor(item.stage)">{{ itemStageText(item.stage) }}</a-tag>
+                    <span class="migration-path" :title="item.oldVideoPath">{{ item.oldVideoPath || item.videoId }}</span>
+                  </div>
+                  <div v-if="item.errorMessage" class="migration-error">{{ item.errorMessage }}</div>
+                  <div v-if="item.warningMessage" class="migration-warning">{{ item.warningMessage }}</div>
+                </div>
+              </a-list-item>
+            </template>
+          </a-list>
+          <a-pagination v-if="migrationItemTotal > migrationPageSize" size="small" :current="migrationPage" :page-size="migrationPageSize" :total="migrationItemTotal" show-less-items @change="loadMigrationItems" />
+        </div>
+      </div>
       <!-- 任务调度配置 -->
       <div class="form-section">
         <h3 class="section-title">任务调度</h3>
@@ -221,10 +438,10 @@
     </a-form>
   </a-card>
 
-  <div class="config-float-btn-container">
+  <div class="config-float-btn-container" :class="{ open: floatMenuVisible }">
     <!-- 主按钮 -->
     <a-tooltip title="配置导出导入" placement="left">
-      <a-button class="main-float-btn" type="primary" shape="circle">
+      <a-button class="main-float-btn" type="primary" shape="circle" :aria-expanded="floatMenuVisible" aria-label="导入或导出配置" @click="floatMenuVisible = !floatMenuVisible">
         <shake-outlined />
       </a-button>
     </a-tooltip>
@@ -254,6 +471,35 @@
       </a-button>
     </a-tooltip>
   </div>
+  <a-modal
+    v-model:visible="directoryBrowserVisible"
+    :title="directoryBrowserField === 'sourcePath' ? '选择 OpenList 源挂载目录' : '选择 OpenList 目标基础目录'"
+    ok-text="选择当前目录"
+    cancel-text="取消"
+    :confirm-loading="directoryBrowserLoading"
+    :ok-button-props="{ disabled: directoryBrowserLoading }"
+    @ok="selectCurrentDirectory"
+  >
+    <div class="directory-browser">
+      <div class="directory-browser__path">
+        <a-button size="small" :disabled="directoryBrowserPath === '/' || directoryBrowserLoading" @click="browseParentDirectory">
+          <ArrowUpOutlined />上一级
+        </a-button>
+        <code :title="directoryBrowserPath">{{ directoryBrowserPath }}</code>
+      </div>
+      <a-alert v-if="directoryBrowserError" type="error" show-icon :message="directoryBrowserError" />
+      <a-spin :spinning="directoryBrowserLoading">
+        <a-empty v-if="!directoryBrowserLoading && directoryEntries.length === 0 && !directoryBrowserError" description="当前目录没有子目录，可直接选择当前目录" />
+        <div v-else class="directory-browser__list">
+          <button v-for="entry in directoryEntries" :key="entry.path" type="button" @click="browseDirectory(entry.path)">
+            <FolderOpenOutlined />
+            <span :title="entry.name">{{ entry.name }}</span>
+          </button>
+        </div>
+      </a-spin>
+    </div>
+  </a-modal>
+  <FailedMigrationRecordRemovalModal ref="failedRemovalModal" @completed="onFailedRecordsRemoved" />
 </template>
 
 <script lang="ts" setup>
@@ -266,6 +512,7 @@ import { useApiStore } from '@/store';
 import { message, Modal } from 'ant-design-vue';
 import { Sortable } from 'sortablejs';
 import type { UploadProps } from 'ant-design-vue/es/upload/interface';
+import FailedMigrationRecordRemovalModal from '@/components/FailedMigrationRecordRemovalModal.vue';
 
 import {
   InfoCircleOutlined,
@@ -275,10 +522,368 @@ import {
   CloudDownloadOutlined,
   CloudUploadOutlined,
   UploadOutlined,
+  FolderOpenOutlined,
+  ArrowUpOutlined,
 } from '@ant-design/icons-vue';
 
 // 表单引用
 const formRef = ref<FormInstance>();
+
+const storageForm = reactive({
+  storageType: 0,
+  endpoint: '',
+  basePath: '/dysync',
+  localStagingPath: '',
+  sourcePath: '',
+  userName: '',
+  password: '',
+  hasPassword: false,
+  allowInvalidCertificate: false,
+  lastTestedAt: null as string | null,
+  lastTestMessage: '',
+  requiresCutover: false,
+  suggestedFromLegacy: false,
+});
+const hydratingStorage = ref(false);
+const testingStorage = ref(false);
+const savingStorage = ref(false);
+const storageTestOk = ref(false);
+const storageInventory = ref<any>(null);
+const loadingStorageInventory = ref(false);
+const directoryBrowserVisible = ref(false);
+const directoryBrowserLoading = ref(false);
+const directoryBrowserField = ref<'sourcePath' | 'basePath'>('basePath');
+const directoryBrowserPath = ref('/');
+const directoryBrowserError = ref('');
+const directoryEntries = ref<any[]>([]);
+const canBrowseOpenList = computed(() => Boolean(
+  storageForm.endpoint.trim() && storageForm.userName.trim()
+  && (storageForm.password || storageForm.hasPassword)
+));
+const emailForm = reactive({
+  enabled: false,
+  host: '',
+  port: 465,
+  securityMode: 2,
+  userName: '',
+  password: '',
+  hasPassword: false,
+  fromAddress: '',
+  fromName: 'dysync.net',
+  recipients: '',
+  lastTestedAt: null as string | null,
+  lastTestMessage: '',
+});
+const emailSecurityOptions = [
+  { value: 2, label: 'SSL/TLS（常用 465）' },
+  { value: 1, label: 'STARTTLS（常用 587）' },
+  { value: 0, label: '不加密' },
+];
+const testingEmail = ref(false);
+const savingEmail = ref(false);
+const migrationPreflight = ref<any>(null);
+const migrationDetail = ref<any>(null);
+const migrationItems = ref<any[]>([]);
+const migrationItemTotal = ref(0);
+const migrationPage = ref(1);
+const migrationPageSize = 10;
+const migrationStageFilter = ref<number | undefined>(undefined);
+const migrationConcurrency = ref(1);
+const preflighting = ref(false);
+const creatingMigration = ref(false);
+const archivingMigrationHistory = ref(false);
+const failedRemovalModal = ref<InstanceType<typeof FailedMigrationRecordRemovalModal> | null>(null);
+const concurrencyOptions = [1, 2, 3].map(value => ({ value, label: String(value) }));
+const migrationStageOptions = [
+  { value: 0, label: '等待' }, { value: 1, label: '上传' }, { value: 2, label: '校验' },
+  { value: 3, label: '提交' }, { value: 4, label: '成功' }, { value: 5, label: '附件警告' },
+  { value: 6, label: '失败' }, { value: 7, label: '已清理' }, { value: 8, label: '已回滚' },
+  { value: 9, label: '记录已删除' },
+];
+
+const formatBytes = (value = 0) => {
+  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+  let size = Number(value || 0), unit = 0;
+  while (size >= 1024 && unit < units.length - 1) { size /= 1024; unit++; }
+  return `${size.toFixed(unit === 0 ? 0 : 2)} ${units[unit]}`;
+};
+const itemStageText = (stage: number) => migrationStageOptions.find(x => x.value === stage)?.label || String(stage);
+const itemStageColor = (stage: number) => stage === 6 ? 'error' : stage === 5 ? 'warning' : stage === 9 ? 'default' : stage >= 4 ? 'success' : 'processing';
+const migrationStatusColor = computed(() => {
+  const status = migrationDetail.value?.task?.status;
+  return status === 4 ? 'warning' : status === 5 ? 'default' : status === 7 || status === 8 || status === 3 ? 'success' : status === 2 ? 'orange' : 'processing';
+});
+
+const runMigrationPreflight = async () => {
+  preflighting.value = true;
+  try {
+    const res = await useApiStore().StorageMigrationPreflight();
+    if (res.code !== 0) throw new Error(res.message || '迁移预检失败');
+    migrationPreflight.value = res.data;
+    if (res.data.canStart) message.success('迁移预检通过，请确认摘要后手动创建任务');
+    else message.warning('迁移预检未通过');
+  } catch (error: any) { message.error(error?.message || '迁移预检失败'); }
+  finally { preflighting.value = false; }
+};
+
+const confirmCreateMigration = () => Modal.confirm({
+  title: '创建存储迁移任务',
+  content: `将按当前快照接管 ${migrationPreflight.value?.recordCount || 0} 条旧存储记录，并发 ${migrationConcurrency.value}。旧文件不会自动删除。`,
+  async onOk() {
+    creatingMigration.value = true;
+    try {
+      const res = await useApiStore().CreateStorageMigration({ concurrency: migrationConcurrency.value, configurationFingerprint: migrationPreflight.value.configurationFingerprint });
+      if (res.code !== 0) throw new Error(res.message || '创建失败');
+      message.success('迁移任务已创建');
+      migrationPreflight.value = null;
+      await loadLatestMigration();
+    } catch (error: any) {
+      message.error(error?.message || '创建迁移任务失败');
+      throw error;
+    } finally { creatingMigration.value = false; }
+  },
+});
+
+const loadMigrationItems = async (page = migrationPage.value) => {
+  const id = migrationDetail.value?.task?.id;
+  if (!id) return;
+  migrationPage.value = page;
+  const res = await useApiStore().StorageMigrationItems(id, page, migrationPageSize, migrationStageFilter.value);
+  if (res.code === 0) { migrationItems.value = res.data.items || []; migrationItemTotal.value = res.data.totalCount || 0; }
+};
+
+const loadLatestMigration = async () => {
+  const res = await useApiStore().LatestStorageMigration();
+  if (res.code === 0 && res.data?.task) {
+    migrationDetail.value = res.data;
+    await loadMigrationItems(migrationPage.value);
+  } else if (res.code === 0) {
+    migrationDetail.value = null;
+    migrationItems.value = [];
+    migrationItemTotal.value = 0;
+  }
+};
+
+const migrationAction = async (action: string) => {
+  const id = migrationDetail.value?.task?.id;
+  if (!id) return;
+  const res = await useApiStore().StorageMigrationAction(id, action);
+  if (res.code !== 0) throw new Error(res.message || '操作失败');
+  message.success('操作成功');
+  await Promise.all([loadLatestMigration(), loadStorageInventory()]);
+};
+
+const confirmMigrationAction = (action: string, content: string) => Modal.confirm({ title: '请确认', content, async onOk() { await migrationAction(action); } });
+
+const confirmArchiveMigrationHistory = () => Modal.confirm({
+  title: '隐藏已结束的迁移历史？',
+  content: 'OpenList 新任务只有在已清理、已回滚或没有成功项时才会隐藏；只读的旧 WebDAV 迁移历史也可直接隐藏。视频记录和文件不会被删除。',
+  async onOk() {
+    archivingMigrationHistory.value = true;
+    try {
+      const res = await useApiStore().ArchiveStorageMigrationHistory();
+      if (res.code !== 0) throw new Error(res.message || '隐藏迁移历史失败');
+      message.success(res.data?.message || '迁移历史已隐藏');
+      await loadLatestMigration();
+    } finally { archivingMigrationHistory.value = false; }
+  },
+});
+
+const onFailedRecordsRemoved = async () => {
+  await Promise.all([loadLatestMigration(), loadStorageInventory()]);
+};
+
+const storagePayload = () => ({
+  storageType: storageForm.storageType,
+  endpoint: storageForm.endpoint.trim(),
+  basePath: storageForm.basePath.trim() || '/dysync',
+  localStagingPath: storageForm.localStagingPath.trim(),
+  sourcePath: storageForm.sourcePath.trim(),
+  userName: storageForm.userName.trim(),
+  password: storageForm.password,
+  allowInvalidCertificate: storageForm.allowInvalidCertificate,
+});
+
+const validateStorageForm = () => {
+  if (storageForm.storageType !== 2) return;
+  if (!/^https?:\/\//i.test(storageForm.endpoint.trim())) throw new Error('请填写有效的 OpenList HTTP/HTTPS 地址。');
+  if (!storageForm.userName.trim()) throw new Error('OpenList 用户名不能为空。');
+  if (!storageForm.password && !storageForm.hasPassword) throw new Error('OpenList 密码不能为空。');
+  if (!storageForm.localStagingPath.trim().startsWith('/')) throw new Error('本地中转目录必须是绝对路径。');
+  if (!storageForm.sourcePath.trim().startsWith('/')) throw new Error('OpenList 源挂载目录必须以 / 开头。');
+  if (!storageForm.basePath.trim().startsWith('/')) throw new Error('OpenList 目标基础目录必须以 / 开头。');
+};
+
+const browseDirectory = async (path: string) => {
+  directoryBrowserLoading.value = true;
+  directoryBrowserError.value = '';
+  try {
+    validateStorageForm();
+    const res = await useApiStore().OpenListDirectories({ ...storagePayload(), path });
+    if (res.code !== 0) throw new Error(res.message || '读取 OpenList 目录失败');
+    directoryBrowserPath.value = res.data?.path || path || '/';
+    directoryEntries.value = res.data?.directories || [];
+  } catch (error: any) {
+    directoryEntries.value = [];
+    directoryBrowserError.value = error?.message || '读取 OpenList 目录失败';
+  } finally {
+    directoryBrowserLoading.value = false;
+  }
+};
+
+const openDirectoryBrowser = async (field: 'sourcePath' | 'basePath') => {
+  directoryBrowserField.value = field;
+  directoryBrowserVisible.value = true;
+  await browseDirectory(storageForm[field].trim() || '/');
+};
+
+const browseParentDirectory = async () => {
+  const segments = directoryBrowserPath.value.split('/').filter(Boolean);
+  segments.pop();
+  await browseDirectory(segments.length ? `/${segments.join('/')}` : '/');
+};
+
+const selectCurrentDirectory = () => {
+  storageForm[directoryBrowserField.value] = directoryBrowserPath.value;
+  directoryBrowserVisible.value = false;
+};
+
+watch(
+  () => [storageForm.storageType, storageForm.endpoint, storageForm.basePath, storageForm.localStagingPath,
+    storageForm.sourcePath, storageForm.userName, storageForm.password],
+  () => {
+    if (hydratingStorage.value) return;
+    storageTestOk.value = false;
+    migrationPreflight.value = null;
+  },
+);
+
+const getStorageConfig = async () => {
+  try {
+    const res = await useApiStore().StorageConfig();
+    if (res.code === 0) {
+      hydratingStorage.value = true;
+      Object.assign(storageForm, res.data, {
+        storageType: res.data.storageType === 1 ? 2 : res.data.storageType,
+        localStagingPath: res.data.localStagingPath || '',
+        password: '',
+      });
+      storageTestOk.value = Boolean(res.data.lastTestedAt);
+      await nextTick();
+      hydratingStorage.value = false;
+    }
+  } catch (error) {
+    hydratingStorage.value = false;
+    console.error('获取存储配置失败:', error);
+    message.error('获取存储配置失败，请刷新页面重试');
+  }
+};
+
+const loadStorageInventory = async () => {
+  loadingStorageInventory.value = true;
+  try {
+    const res = await useApiStore().StorageInventory();
+    if (res.code !== 0) throw new Error(res.message || '获取存储记录统计失败');
+    storageInventory.value = res.data;
+  } catch (error: any) {
+    message.error(error?.message || '获取存储记录统计失败');
+  } finally {
+    loadingStorageInventory.value = false;
+  }
+};
+
+const testStorage = async () => {
+  testingStorage.value = true;
+  try {
+    validateStorageForm();
+    const res = await useApiStore().TestStorage(storagePayload());
+    if (res.code !== 0) throw new Error(res.message || '连接测试失败');
+    storageTestOk.value = true;
+    storageForm.lastTestMessage = res.data?.message || '连接测试成功';
+    message.success(storageForm.lastTestMessage);
+  } catch (error: any) {
+    storageTestOk.value = false;
+    storageForm.lastTestMessage = error?.message || '连接测试失败';
+    message.error(storageForm.lastTestMessage);
+  } finally {
+    testingStorage.value = false;
+  }
+};
+
+const saveStorage = async () => {
+  savingStorage.value = true;
+  try {
+    validateStorageForm();
+    const res = await useApiStore().UpdateStorage(storagePayload());
+    if (res.code !== 0) throw new Error(res.message || '存储设置保存失败');
+    hydratingStorage.value = true;
+    Object.assign(storageForm, res.data, { password: '' });
+    storageTestOk.value = storageForm.storageType === 0 || Boolean(res.data.lastTestedAt);
+    await nextTick();
+    hydratingStorage.value = false;
+    migrationPreflight.value = null;
+    message.success(storageForm.storageType === 2 ? 'OpenList 已通过完整测试并启用' : '本地存储已启用');
+    await loadStorageInventory();
+  } catch (error: any) {
+    hydratingStorage.value = false;
+    message.error(error?.message || '存储设置保存失败');
+  } finally {
+    savingStorage.value = false;
+  }
+};
+
+const emailPayload = () => ({
+  enabled: emailForm.enabled,
+  host: emailForm.host.trim(),
+  port: emailForm.port,
+  securityMode: emailForm.securityMode,
+  userName: emailForm.userName.trim(),
+  password: emailForm.password,
+  fromAddress: emailForm.fromAddress.trim(),
+  fromName: emailForm.fromName.trim(),
+  recipients: emailForm.recipients.trim(),
+});
+
+const getEmailConfig = async () => {
+  try {
+    const res = await useApiStore().EmailConfig();
+    if (res.code === 0) Object.assign(emailForm, res.data, { password: '' });
+  } catch (error) {
+    console.error('获取邮箱配置失败:', error);
+  }
+};
+
+const testEmail = async () => {
+  testingEmail.value = true;
+  try {
+    const res = await useApiStore().TestEmailConfig(emailPayload());
+    if (res.code !== 0) throw new Error(res.message || '测试邮件发送失败');
+    emailForm.lastTestedAt = new Date().toISOString();
+    emailForm.lastTestMessage = res.data?.message || '测试邮件发送成功';
+    emailForm.hasPassword = emailForm.hasPassword || !!emailForm.password;
+    emailForm.password = '';
+    message.success(emailForm.lastTestMessage);
+  } catch (error: any) {
+    emailForm.lastTestMessage = error?.message || '测试邮件发送失败';
+    message.error(emailForm.lastTestMessage);
+  } finally {
+    testingEmail.value = false;
+  }
+};
+
+const saveEmail = async () => {
+  savingEmail.value = true;
+  try {
+    const res = await useApiStore().UpdateEmailConfig(emailPayload());
+    if (res.code !== 0) throw new Error(res.message || '邮箱设置保存失败');
+    Object.assign(emailForm, res.data, { password: '' });
+    message.success(emailForm.enabled ? '邮箱通知已启用' : '邮箱设置已保存，通知当前关闭');
+  } catch (error: any) {
+    message.error(error?.message || '邮箱设置保存失败');
+  } finally {
+    savingEmail.value = false;
+  }
+};
 
 // 模板字段：结构化数组
 const template_options = [
@@ -534,6 +1139,10 @@ const closeAudioListModal = () => {
 // 组件挂载时获取配置
 onMounted(async () => {
   getConfig();
+  await getStorageConfig();
+  await getEmailConfig();
+  await loadStorageInventory();
+  await loadLatestMigration();
   await nextTick();
   if (tagContainer.value) {
     sortableInstance.value = new Sortable(tagContainer.value, {
@@ -732,11 +1341,371 @@ const renfo = () => {
 
 .section-title {
   font-size: 16px;
-  font-weight: 500;
-  color: @primary-color;
+  font-weight: 600;
+  color: #172033;
   margin-bottom: 15px;
-  padding-left: 5px;
-  border-left: 3px solid @primary-color;
+  padding: 0;
+}
+
+.section-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 16px;
+}
+
+.section-heading h3 {
+  margin: 0 0 5px;
+  color: #172033;
+  font-size: 18px;
+  font-weight: 650;
+}
+
+.section-heading p {
+  max-width: 72ch;
+  margin: 0;
+  color: #667085;
+  line-height: 1.6;
+}
+
+.storage-alert {
+  margin-bottom: 18px;
+}
+
+.storage-warning {
+  margin-left: 10px;
+  color: #fa8c16;
+}
+
+.storage-actions {
+  padding-left: 150px;
+}
+
+.storage-mode-selector :deep(.ant-radio-button-wrapper) {
+  min-height: 40px;
+  padding-inline: 18px;
+  line-height: 38px;
+}
+
+.path-flow {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 1px;
+  margin: 4px 0 20px 150px;
+  overflow: hidden;
+  border-radius: 14px;
+  background: #e8e5f1;
+}
+
+.path-flow > div {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 5px;
+  padding: 14px;
+  background: #f8f7fb;
+}
+
+.path-flow strong {
+  color: #3b2460;
+  font-size: 14px;
+}
+
+.path-flow span,
+.field-help {
+  color: #667085;
+  font-size: 13px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.field-help {
+  margin-top: 6px;
+}
+
+.path-input-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+  width: 100%;
+}
+
+.connection-state {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 8px;
+  color: #667085;
+  line-height: 1.5;
+}
+
+.connection-state span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.connection-state.ok span {
+  color: #237804;
+}
+
+.directory-browser__path {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.directory-browser__path code {
+  min-width: 0;
+  overflow: hidden;
+  padding: 7px 9px;
+  border-radius: 8px;
+  background: #f4f5f7;
+  color: #344054;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.directory-browser__list {
+  display: grid;
+  gap: 6px;
+  max-height: min(52vh, 440px);
+  overflow-y: auto;
+}
+
+.directory-browser__list button {
+  display: flex;
+  min-width: 0;
+  min-height: 44px;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 11px;
+  border: 0;
+  border-radius: 10px;
+  background: #f7f7fa;
+  color: #2d3342;
+  cursor: pointer;
+  text-align: left;
+}
+
+.directory-browser__list button:hover,
+.directory-browser__list button:focus-visible {
+  background: #f0eafa;
+  color: #531dab;
+  outline: 2px solid #b37feb;
+  outline-offset: 1px;
+}
+
+.directory-browser__list span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.migration-toolbar__primary,
+.migration-toolbar__secondary {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.migration-toolbar__secondary {
+  margin-top: 8px;
+}
+
+.concurrency-control {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: #475467;
+}
+
+.concurrency-control :deep(.ant-select) {
+  width: 82px;
+}
+
+.email-server-row {
+  display: grid;
+  grid-template-columns: minmax(180px, 1fr) 110px minmax(180px, 240px);
+  gap: 10px;
+  width: 100%;
+}
+
+@media (max-width: 767px) {
+  :deep(.ant-card-body) {
+    padding: 0 !important;
+  }
+
+  .form-section {
+    margin-bottom: 10px;
+    padding: 14px;
+    border: 1px solid var(--mobile-border, #e5e7eb);
+    border-radius: 16px;
+    background: var(--mobile-card, #fff);
+    box-shadow: 0 6px 20px rgba(15, 23, 42, 0.05);
+  }
+
+  .section-title {
+    margin-bottom: 14px;
+    padding: 0;
+    font-size: 16px;
+  }
+
+  .section-heading {
+    flex-direction: column;
+    gap: 9px;
+  }
+
+  :deep(.ant-form) {
+    padding-bottom: 82px;
+  }
+
+  :deep(.ant-form-item) {
+    display: block;
+  }
+
+  :deep(.ant-form-item-label) {
+    width: 100% !important;
+    text-align: left !important;
+    padding-bottom: 4px;
+  }
+
+  :deep(.ant-form-item-control),
+  :deep(.ant-form-item-control-wrapper) {
+    width: 100%;
+    max-width: none;
+  }
+
+  :deep(.ant-input),
+  :deep(.ant-input-affix-wrapper),
+  :deep(.ant-select),
+  :deep(.ant-input-number) {
+    width: 100% !important;
+  }
+
+  :deep(.ant-input),
+  :deep(.ant-input-affix-wrapper input),
+  :deep(.ant-select-selection-search-input),
+  :deep(.ant-input-number-input) {
+    font-size: 16px !important;
+  }
+
+  .storage-actions {
+    padding-left: 0;
+  }
+
+  .config-float-btn-container {
+    right: 14px;
+    bottom: 150px;
+    z-index: 800;
+    width: 48px;
+  }
+
+  .main-float-btn {
+    width: 48px;
+    height: 48px;
+  }
+
+  .sub-float-btn {
+    width: 44px;
+    height: 44px;
+  }
+
+  .config-float-btn-container:not(.open) .sub-float-btn {
+    pointer-events: none;
+  }
+
+  .form-actions {
+    position: fixed;
+    z-index: 800;
+    right: 10px;
+    bottom: calc(70px + env(safe-area-inset-bottom));
+    left: 10px;
+    margin: 0 !important;
+    padding: 8px !important;
+    border: 1px solid var(--mobile-border, #e5e7eb);
+    border-radius: 16px;
+    background: var(--mobile-card, rgba(255, 255, 255, 0.96));
+    box-shadow: 0 10px 28px rgba(15, 23, 42, 0.14);
+    backdrop-filter: blur(14px);
+  }
+
+  .form-actions :deep(.ant-form-item-control-input-content),
+  .form-actions :deep(.ant-space) {
+    display: grid;
+    grid-auto-flow: column;
+    grid-auto-columns: 1fr;
+    width: 100%;
+  }
+
+  .form-actions :deep(.ant-space-item),
+  .form-actions :deep(.ant-btn) {
+    width: 100%;
+  }
+
+  .migration-toolbar__primary,
+  .migration-toolbar__secondary {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    width: 100%;
+  }
+
+  .migration-toolbar :deep(.ant-btn),
+  .migration-toolbar :deep(a),
+  .migration-toolbar :deep(a .ant-btn) {
+    width: 100%;
+  }
+
+  .concurrency-control {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    min-height: 44px;
+  }
+
+  .concurrency-control :deep(.ant-select) {
+    width: 100% !important;
+  }
+
+  .path-flow {
+    grid-template-columns: minmax(0, 1fr);
+    margin: 0 0 18px;
+  }
+
+  .path-input-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .connection-state {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .storage-mode-selector {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    width: 100%;
+  }
+
+  .storage-mode-selector :deep(.ant-radio-button-wrapper) {
+    width: 100%;
+    padding-inline: 8px;
+    text-align: center;
+  }
+
+  .storage-actions :deep(.ant-space),
+  .storage-actions :deep(.ant-space-item),
+  .storage-actions :deep(.ant-btn) {
+    width: 100%;
+  }
+
+  .migration-task-head,
+  .migration-list-tools {
+    align-items: stretch;
+    flex-direction: column;
+  }
 }
 
 .ant-form-item {
@@ -879,6 +1848,11 @@ const renfo = () => {
   transform: translateY(0) scale(1);
 }
 
+.config-float-btn-container.open .sub-float-btn {
+  opacity: 1;
+  transform: translateY(0) scale(1);
+}
+
 // 隐藏文件导入输入框
 .import-file-input {
   display: none;
@@ -968,5 +1942,139 @@ const renfo = () => {
   display: flex;
   align-items: center;
   padding-right: 8px;
+}
+
+.migration-toolbar,
+.migration-summary,
+.migration-task {
+  margin-top: 14px;
+}
+
+.storage-inventory {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 10px;
+  margin: 14px 0 10px;
+}
+
+.storage-inventory > div {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px;
+  border: 1px solid #e8e8e8;
+  border-radius: 10px;
+  background: #fff;
+}
+
+.storage-inventory span,
+.storage-inventory small { color: #64748b; }
+.storage-inventory strong { font-size: 22px; line-height: 1.2; }
+.storage-inventory .danger strong { color: #cf1322; }
+.storage-inventory-actions { margin: 8px 0 12px; text-align: right; }
+
+.migration-message {
+  margin-top: 8px;
+}
+
+.migration-task {
+  padding: 14px;
+  border: 1px solid #e8e8e8;
+  border-radius: 8px;
+  background: #fff;
+}
+
+.migration-task-head,
+.migration-counts,
+.migration-list-tools,
+.migration-item-main {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.migration-task-id {
+  color: #999;
+  font-size: 12px;
+  word-break: break-all;
+}
+
+.migration-counts {
+  justify-content: flex-start;
+  flex-wrap: wrap;
+  margin: 12px 0;
+  color: #555;
+}
+
+.migration-current,
+.migration-path {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.migration-actions,
+.migration-list-tools,
+.migration-list,
+.migration-list + :deep(.ant-pagination) {
+  margin-top: 12px;
+}
+
+.migration-item {
+  width: 100%;
+  min-width: 0;
+}
+
+.migration-item-main {
+  justify-content: flex-start;
+}
+
+.migration-path {
+  min-width: 0;
+  color: #555;
+}
+
+.migration-error,
+.migration-warning {
+  margin-top: 6px;
+  white-space: normal;
+  word-break: break-word;
+}
+
+.migration-error { color: #cf1322; }
+.migration-warning { color: #d48806; }
+
+@media (max-width: 576px) {
+  .migration-task { padding: 10px; }
+  .migration-task-head { align-items: flex-start; }
+  .migration-task-id { display: block; margin-top: 5px; }
+  .migration-item-main { align-items: flex-start; }
+  .migration-path { white-space: normal; word-break: break-all; }
+}
+
+@media (max-width: 767px) {
+  .storage-inventory { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .storage-inventory > div { padding: 10px; border-radius: 12px; }
+  .migration-task-head,
+  .migration-list-tools {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .migration-task {
+    border-color: var(--mobile-border, #e8e8e8);
+    border-radius: 14px;
+    background: var(--mobile-card, #fff);
+  }
+
+  .email-server-row {
+    grid-template-columns: 1fr;
+  }
+
+  .storage-actions {
+    padding-left: 0;
+  }
 }
 </style>

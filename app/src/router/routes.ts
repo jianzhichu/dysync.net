@@ -15,16 +15,15 @@ const routes: RouteRecordRaw[] = [
     component: () => import('@/pages/login'),
   },
   {
-    path: '/',
-    name: 'mobile',
-    redirect: '/mobile',
+    path: '/mobile',
+    name: 'mobile-legacy',
+    redirect: '/dashboard',
     meta: {
-      title: '移动端首页',
+      title: '移动端兼容入口',
       renderMenu: false,
       icon: 'CreditCardOutlined',
     },
     children: null,
-    component: () => import('@/pages/mobile/MobileDashboard.vue'),
   },
 
   {
@@ -70,18 +69,6 @@ const routes: RouteRecordRaw[] = [
           cacheable: false,
         },
         component: () => import('@/pages/login'),
-      },
-      {
-        path: '/mobile',
-        name: 'mobile',
-        meta: {
-          icon: 'LoginOutlined',
-          view: 'blank',
-          target: '_blank',
-          cacheable: false,
-        },
-        children: null,
-        component: () => import('@/pages/mobile/MobileDashboard.vue'),
       },
       {
         path: '/init',
@@ -137,6 +124,7 @@ const routes: RouteRecordRaw[] = [
     name: '数据看板',
     meta: {
       icon: 'RadarChartOutlined',
+      mobileTitle: '数据看板',
       view: 'self',
       target: '_self',
       renderMenu: true,
@@ -149,6 +137,7 @@ const routes: RouteRecordRaw[] = [
     name: '同步记录',
     meta: {
       icon: 'SwapOutlined',
+      mobileTitle: '同步记录',
       view: 'self',
       target: '_self',
       renderMenu: true,
@@ -157,10 +146,24 @@ const routes: RouteRecordRaw[] = [
     component: () => import('@/pages/workplace/Workplace.vue'),
   },
   {
+    path: '/tasks',
+    name: '任务中心',
+    meta: {
+      icon: 'ProfileOutlined',
+      mobileTitle: '任务中心',
+      view: 'self',
+      target: '_self',
+      renderMenu: true,
+      cacheable: false,
+    },
+    component: () => import('@/pages/tasks/index.vue'),
+  },
+  {
     path: '/follow',
     name: '关注列表',
     meta: {
       icon: 'HeartOutlined',
+      mobileTitle: '关注博主',
       view: 'self',
       target: '_self',
       renderMenu: true,
@@ -173,6 +176,7 @@ const routes: RouteRecordRaw[] = [
     name: '抖音授权',
     meta: {
       icon: 'SafetyCertificateOutlined',
+      mobileTitle: '抖音授权',
       view: 'self',
       target: '_self',
       renderMenu: true,
@@ -186,6 +190,7 @@ const routes: RouteRecordRaw[] = [
     name: '系统配置',
     meta: {
       icon: 'SettingOutlined',
+      mobileTitle: '系统设置',
       view: 'self',
       target: '_self',
       renderMenu: true,
@@ -213,6 +218,7 @@ const routes: RouteRecordRaw[] = [
     name: '系统日志',
     meta: {
       icon: 'UnorderedListOutlined',
+      mobileTitle: '系统日志',
       view: 'self',
       target: '_self',
       renderMenu: true,

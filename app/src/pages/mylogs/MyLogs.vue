@@ -1,5 +1,6 @@
 <template>
-  <a-form layout="inline" style="margin-top:5px;margin-bottom:5px;align-items: center;">
+  <div class="logs-page">
+  <a-form layout="inline" class="logs-toolbar">
 
     <!-- 日期控制 -->
     <a-form-item>
@@ -27,6 +28,7 @@
     <a-card title="" :bordered="true" :class="{ 'log-error': typeValue === 'error' }">
       <pre class="card-width-pre">{{ logs }}</pre>
     </a-card>
+  </div>
   </div>
 </template>
 
@@ -148,6 +150,14 @@ body {
   margin: 16px 0; // 上下留白，远离屏幕边缘
   box-sizing: border-box;
   overflow: hidden;
+}
+.logs-page {
+  min-width: 0;
+}
+
+.logs-toolbar {
+  margin: 5px 0;
+  align-items: center;
 }
 // pre样式：自适应高度，内容过多时内部滚动
 .card-width-pre {
@@ -289,5 +299,60 @@ body {
   display: flex;
   align-items: center;
   width: 100%;
+}
+
+@media (max-width: 768px) {
+  .logs-page {
+    display: grid;
+    gap: 10px;
+  }
+
+  .logs-toolbar {
+    display: grid !important;
+    grid-template-columns: minmax(0, 1fr) auto 44px;
+    gap: 8px;
+    margin: 0 !important;
+    padding: 10px !important;
+    border: 1px solid var(--mobile-border, #e5e7eb);
+    border-radius: 16px;
+    background: var(--mobile-card, #fff);
+    box-shadow: 0 6px 20px rgba(15, 23, 42, 0.05);
+  }
+
+  .logs-toolbar :deep(.ant-form-item) {
+    min-width: 0;
+    margin: 0 !important;
+  }
+
+  .logs-toolbar :deep(.ant-form-item:last-child) {
+    margin-left: 0 !important;
+  }
+
+  .date-control-group {
+    justify-content: space-between;
+    min-width: 0;
+  }
+
+  .current-date-text { min-width: 72px !important; font-size: 12px !important; }
+
+  .container {
+    margin: 0;
+    padding: 0;
+  }
+
+  .container :deep(.ant-card) {
+    border-color: var(--mobile-border, #e5e7eb);
+    border-radius: 16px;
+    background: var(--mobile-card, #fff);
+  }
+
+  .card-width-pre {
+    min-height: 55vh;
+    max-height: none;
+    font-size: 12px;
+    line-height: 1.55;
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
+  }
 }
 </style>

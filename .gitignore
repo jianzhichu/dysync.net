@@ -5,6 +5,10 @@ logs
 upload
 data1
 /db/*.sqlite
-/appsettings.json
+/artifacts/
+/.ci/
+/.npm-cache/
+/.nuget-packages/
+/.dotnet-cli-home/
 /Properties/PublishProfiles/fn.pubxml.user
 /Properties/PublishProfiles/*.user

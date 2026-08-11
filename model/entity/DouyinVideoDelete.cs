@@ -1,4 +1,5 @@
-﻿using SqlSugar;
+﻿using dy.net.model.dto;
+using SqlSugar;
 
 namespace dy.net.model.entity
 {
@@ -25,5 +26,23 @@ namespace dy.net.model.entity
         public string VideoTitle { get; set; }
         [SugarColumn(IsNullable = true, Length = 1000)]
         public string VideoSavePath { get; set; }
+
+        [SugarColumn(IsNullable = true, Length = 200)]
+        public string CookieId { get; set; }
+
+        [SugarColumn(IsNullable = true)]
+        public VideoTypeEnum? VideoType { get; set; }
+
+        [SugarColumn(IsNullable = true, Length = 200)]
+        public string AuthorId { get; set; }
+
+        [SugarColumn(IsNullable = true, Length = 500)]
+        public string Author { get; set; }
+
+        [SugarColumn(IsNullable = true, Length = 2000)]
+        public string VideoUrl { get; set; }
+
+        [SugarColumn(ColumnDataType = "TEXT", Length = -1, IsNullable = true)]
+        public string RestoreSnapshotJson { get; set; }
     }
 }

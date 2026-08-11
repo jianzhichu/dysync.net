@@ -18,20 +18,39 @@ namespace dy.net.repository
 
         public async Task<List<DouyinFollowGroupDto>> GetDouyinFollowGroup()
         {
-            var data = this.Db.Queryable<DouyinFollowed>()
-                        .LeftJoin<DouyinCookie>((f, u) => f.mySelfId == u.MyUserId)
-                        .Where((f,u)=>!string.IsNullOrEmpty(u.MyUserId)&&!string.IsNullOrEmpty(f.mySelfId))
-                        //.Where((f, u) => u.Status == 1) // 注意：LeftJoin+u.Status==1 等价于 InnerJoin（u必须存在）
-                        .GroupBy((f, u) => f.mySelfId) // 按 mySelfId 分组
-                        .Select((f, u) => new DouyinFollowGroupDto
-                        {
-                            Key = f.mySelfId, // 分组键（mySelfId）
-                            Name = u.UserName, // 取每组的 UserName（因分组唯一，用 First() 兼容 SQL）
-                            Total = SqlFunc.AggregateCount(f.Id) // 统计每组的记录数（用主表主键避免 null 影响）
-                        })
-                        .ToList(); // 执行查询
+            // 账号页签必须来自 Cookie 表，而不是关注表。否则一个刚配置、尚未同步过关注列表的
+            // 账号不会出现在“新增博主”的账号选择器里，也就无法添加第一位非关注博主。
+            var cookies = await Db.Queryable<DouyinCookie>()
+                .Where(x => !string.IsNullOrEmpty(x.MyUserId))
+                .OrderBy(x => x.UserName)
+                .ToListAsync();
+            var counts = await Db.Queryable<DouyinFollowed>()
+                .Where(x => !string.IsNullOrEmpty(x.mySelfId))
+                .GroupBy(x => x.mySelfId)
+                .Select(x => new DouyinFollowGroupDto
+                {
+                    Key = x.mySelfId,
+                    Total = SqlFunc.AggregateCount(x.Id)
+                })
+                .ToListAsync();
+            var countByUser = counts.ToDictionary(x => x.Key, x => x.Total, StringComparer.Ordinal);
 
-            return data;
+            return cookies
+                .GroupBy(x => x.MyUserId, StringComparer.Ordinal)
+                .Select(group => group
+                    .OrderByDescending(x => x.Status == 1 && x.StatusCode == 0)
+                    .First())
+                .Select(cookie => new DouyinFollowGroupDto
+                {
+                    Key = cookie.MyUserId,
+                    CookieId = cookie.Id,
+                    Name = cookie.UserName,
+                    Total = countByUser.GetValueOrDefault(cookie.MyUserId),
+                    Status = cookie.Status,
+                    StatusCode = cookie.StatusCode,
+                    StatusMessage = cookie.StatusMsg
+                })
+                .ToList();
         }
 
         /// <summary>
@@ -157,7 +176,8 @@ namespace dy.net.repository
                     bool signatureChanged = !string.Equals(existFollow.Signature, newFollow.Signature, StringComparison.Ordinal);
                     bool enterpriseChanged = !string.Equals(existFollow.Enterprise, newFollow.EnterpriseVerifyReason, StringComparison.Ordinal);
                     bool uperAvatarChanged = !string.Equals(existFollow.UperAvatar, newFollow.Avatar?.UrlList?.FirstOrDefault() ?? "", StringComparison.Ordinal);
-                    bool dyNoChanged = !string.Equals(existFollow.DouyinNo, newFollow.ShortId ?? "", StringComparison.Ordinal);
+                    var douyinNo = ResolveDouyinNo(newFollow);
+                    bool dyNoChanged = !string.Equals(existFollow.DouyinNo, douyinNo, StringComparison.Ordinal);
 
                     if (nameChanged || signatureChanged || uperAvatarChanged || enterpriseChanged|| dyNoChanged)
                     {
@@ -171,7 +191,7 @@ namespace dy.net.repository
                             Enterprise = newFollow.EnterpriseVerifyReason,
                             UperAvatar = newFollow.Avatar?.UrlList?.FirstOrDefault() ?? "",
                             LastSyncTime = DateTime.UtcNow,// 更新同步时间
-                            DouyinNo = newFollow.ShortId
+                            DouyinNo = douyinNo
                         };
                         if (string.IsNullOrWhiteSpace(existFollow.SavePath))
                         {
@@ -197,7 +217,7 @@ namespace dy.net.repository
                         Signature = follow.Signature,
                         UperId = follow.UperId,
                         SavePath = DouyinFileNameHelper.SanitizeLinuxFileName(follow.NickName, follow.UperId, true),
-                        DouyinNo = follow.ShortId
+                        DouyinNo = ResolveDouyinNo(follow)
                     };
 
                     bool batchAddSuccess = await BatchProcessAsync(toAddFollows, 200,
@@ -245,6 +265,9 @@ namespace dy.net.repository
 
             }
         }
+
+        private static string ResolveDouyinNo(FollowingsItem follow) =>
+            !string.IsNullOrWhiteSpace(follow?.UniqueId) ? follow.UniqueId : follow?.ShortId ?? string.Empty;
 
 
         /// <summary>

@@ -1,0 +1,4 @@
+#!/bin/bash
+# Database changes are performed by the application after its own pre-schema backup.
+# Storage migration is intentionally never started by an fnOS upgrade hook.
+exit 0
