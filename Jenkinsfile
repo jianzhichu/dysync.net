@@ -26,7 +26,7 @@ pipeline {
         OPENLIST_BASE_URL = 'https://openlist.nxsir.cn'
         OPENLIST_REMOTE_DIR = '/yidongpan/构建产物/douyin'
         HTTP_PROXY_URL = 'http://192.168.5.200:7890'
-        NO_PROXY_HOSTS = '127.0.0.1,localhost,reg.nxsir.cn,gitea.nxsir.cn,openlist.nxsir.cn,mcr.microsoft.com,docker.m.daocloud.io'
+        NO_PROXY_HOSTS = '127.0.0.1,localhost,reg.nxsir.cn,gitea.nxsir.cn,openlist.nxsir.cn,mcr.microsoft.com'
         BUILDER_NAME = "douyin-${BUILD_NUMBER}"
         DOCKER_CONFIG = "${WORKSPACE}/.ci/docker"
         NPM_CONFIG_CACHE = "${WORKSPACE}/.ci/npm-cache"
@@ -85,7 +85,7 @@ pipeline {
             steps {
                 sh '''
                     set -euo pipefail
-                    npm ci --prefix app
+                    npx --yes pnpm@10.15.0 --dir app install --frozen-lockfile
                     npm run test:mobile-contract --prefix app
                     npm run build --prefix app
                     "$DOTNET" restore tests/dy.net.Tests/dy.net.Tests.csproj --disable-parallel
@@ -114,7 +114,11 @@ pipeline {
                     sh '''
                         set -euo pipefail
                         ./scripts/ci-docker.sh buildx rm -f "$BUILDER_NAME" >/dev/null 2>&1 || true
-                        ./scripts/ci-docker.sh buildx create --name "$BUILDER_NAME" --driver docker-container --driver-opt network=host --use
+                        ./scripts/ci-docker.sh buildx create --name "$BUILDER_NAME" --driver docker-container \
+                          --driver-opt network=host \
+                          --driver-opt "env.http_proxy=$HTTP_PROXY_URL" \
+                          --driver-opt "env.https_proxy=$HTTP_PROXY_URL" \
+                          --driver-opt "env.no_proxy=$NO_PROXY_HOSTS" --use
                         ./scripts/ci-docker.sh buildx inspect "$BUILDER_NAME" --bootstrap
                         ./scripts/ci-docker.sh buildx build --builder "$BUILDER_NAME" --platform linux/amd64 --network host \
                           --progress=plain --provenance=false --no-cache --load \
