@@ -2324,16 +2324,25 @@ html.dark-mode .right-column-actions {
 
 /* Settings are grouped by task; keep each tab compact and easy to scan. */
 .settings-tabs :deep(.ant-tabs-nav) {
+  box-sizing: border-box;
+  width: 100%;
   margin-bottom: 14px;
   padding: 4px;
   border-radius: 12px;
   background: #f0f3f8;
 }
+.settings-tabs :deep(.ant-tabs-nav-wrap) {
+  min-width: 0;
+  flex: 1 1 0;
+}
 .settings-tabs :deep(.ant-tabs-nav::before) {
   border-bottom: 0;
 }
 .settings-tabs :deep(.ant-tabs-tab) {
-  flex: 1 1 0;
+  box-sizing: border-box;
+  min-width: 0;
+  flex: 0 0 25%;
+  width: 25%;
   justify-content: center;
   margin: 0;
   padding: 9px 12px;
@@ -2342,7 +2351,9 @@ html.dark-mode .right-column-actions {
 }
 .settings-tabs :deep(.ant-tabs-nav-list) {
   display: flex;
+  flex: 1 1 auto;
   width: 100%;
+  transition: none !important;
 }
 .settings-tabs :deep(.ant-tabs-tab-active) {
   background: #ffffff;
@@ -2350,6 +2361,20 @@ html.dark-mode .right-column-actions {
 }
 .settings-tabs :deep(.ant-tabs-ink-bar) {
   display: none;
+}
+html.dark-mode .settings-tabs :deep(.ant-tabs-nav) {
+  background: #202037;
+}
+html.dark-mode .settings-tabs :deep(.ant-tabs-tab) {
+  color: #b9bbc8;
+}
+html.dark-mode .settings-tabs :deep(.ant-tabs-tab:hover),
+html.dark-mode .settings-tabs :deep(.ant-tabs-tab-active .ant-tabs-tab-btn) {
+  color: #e7e8ef;
+}
+html.dark-mode .settings-tabs :deep(.ant-tabs-tab-active) {
+  background: #30264a;
+  box-shadow: 0 1px 5px rgba(0, 0, 0, 0.28);
 }
 .settings-tab-panel {
   display: block;
