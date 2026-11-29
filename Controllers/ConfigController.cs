@@ -1,4 +1,4 @@
-﻿using ClockSnowFlake;
+using ClockSnowFlake;
 using dy.net.extension;
 using dy.net.model.dto;
 using dy.net.model.entity;
@@ -9,6 +9,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Newtonsoft.Json;
 using System.Net;
+using System.Security.Claims;
 using System.Text.RegularExpressions;
 using dy.net.storage;
 
@@ -31,8 +32,27 @@ namespace dy.net.Controllers
 
 
 
-        public ConfigController(DouyinCookieService dyCookieService, DouyinCommonService commonService, DouyinQuartzJobService quartzJobService, DouyinFollowService douyinFollowService, DouyinCookieService douyinCookieService, DouyinHttpClientService httpClientService, WebDavSettingsService webDavSettingsService, VideoTaskService videoTaskService)
+        private readonly DatabaseMigrationService databaseMigrationService;
+        private readonly DatabaseMigrationJobService databaseMigrationJobService;
+        private readonly ApplicationRestartService applicationRestartService;
+        private readonly DouyinQrLoginService qrLoginService;
+
+
+
+        public ConfigController(
+            DouyinCookieService dyCookieService,
+            DouyinCommonService commonService,
+            DouyinQuartzJobService quartzJobService,
+            DouyinFollowService douyinFollowService,
+            DouyinCookieService douyinCookieService,
+            DouyinHttpClientService httpClientService,
+            DatabaseMigrationService databaseMigrationService,
+            DatabaseMigrationJobService databaseMigrationJobService,
+            ApplicationRestartService applicationRestartService,
+            DouyinQrLoginService qrLoginService,
+            WebDavSettingsService webDavSettingsService, VideoTaskService videoTaskService)
         {
+            this.qrLoginService = qrLoginService;
             this.dyCookieService = dyCookieService;
             this.commonService = commonService;
             this.quartzJobService = quartzJobService;
@@ -41,6 +61,67 @@ namespace dy.net.Controllers
             this.httpClientService = httpClientService;
             _webDavSettingsService = webDavSettingsService;
             _videoTaskService = videoTaskService;
+            this.databaseMigrationService = databaseMigrationService;
+            this.databaseMigrationJobService = databaseMigrationJobService;
+            this.applicationRestartService = applicationRestartService;
+        }
+
+        /// <summary>当前持久化数据库状态。连接字符串不会返回前端。</summary>
+        [HttpGet("database/status")]
+        public IActionResult GetDatabaseStatus()
+        {
+            return ApiResult.Success(databaseMigrationService.GetStatus());
+        }
+
+        /// <summary>首次登录时确认继续使用 SQLite，并持久化用户选择。</summary>
+        [HttpPost("database/select-sqlite")]
+        public IActionResult SelectSqliteDatabase()
+        {
+            try
+            {
+                databaseMigrationService.ConfirmSqliteSelection();
+                return ApiResult.Success();
+            }
+            catch (Exception ex)
+            {
+                return ApiResult.Fail(ex.GetBaseException().Message);
+            }
+        }
+
+        /// <summary>将当前数据库的业务数据迁移到 SQLite/MySQL/PostgreSQL。</summary>
+        [HttpPost("database/migrate")]
+        public IActionResult MigrateDatabase([FromBody] DatabaseMigrationRequest request)
+        {
+            try
+            {
+                var status = databaseMigrationJobService.Start(request);
+                return ApiResult.Success(status, "迁移任务已提交，请稍后刷新查看进度");
+            }
+            catch (Exception ex)
+            {
+                Serilog.Log.Error(ex, "数据库迁移失败");
+                return ApiResult.Fail(ex.GetBaseException().Message);
+            }
+        }
+
+        /// <summary>查询后台数据库迁移进度；同一用户每 5 秒最多查询一次。</summary>
+        [HttpGet("database/migration/status")]
+        public IActionResult GetDatabaseMigrationStatus()
+        {
+            var clientKey = User.FindFirstValue(ClaimTypes.NameIdentifier)
+                ?? User.Identity?.Name
+                ?? HttpContext.Connection.RemoteIpAddress?.ToString()
+                ?? "anonymous";
+
+            if (!databaseMigrationJobService.TryGetStatus(
+                clientKey, out var status, out var retryAfterSeconds))
+            {
+                return ApiResult.Fail(
+                    $"刷新过于频繁，请 {retryAfterSeconds} 秒后再试",
+                    data: new { retryAfterSeconds });
+            }
+
+            return ApiResult.Success(status);
         }
 
 
@@ -200,11 +281,63 @@ namespace dy.net.Controllers
 
 
         /// <summary>
+        /// 开始扫码登录：后台打开抖音登录页，返回会话 id
+        /// </summary>
+        [HttpPost("qr/start")]
+        public IActionResult StartQrLogin()
+        {
+            return ApiResult.Success(qrLoginService.Start());
+        }
+
+        /// <summary>
+        /// 轮询扫码状态。v 为前端已拿到的二维码版本号，版本没变时不重复返回图片
+        /// </summary>
+        [HttpGet("qr/status")]
+        public IActionResult GetQrLoginStatus([FromQuery] string id, [FromQuery] int v = 0)
+        {
+            var status = qrLoginService.GetStatus(id, v);
+            return status == null ? ApiResult.Fail("扫码会话不存在或已结束，请重新获取二维码") : ApiResult.Success(status);
+        }
+
+        /// <summary>
+        /// 扫码浏览器的当前画面，二维码图片取不到或需要查看页面提示时使用
+        /// </summary>
+        [HttpGet("qr/screenshot")]
+        public async Task<IActionResult> GetQrLoginScreenshot([FromQuery] string id)
+        {
+            var image = await qrLoginService.CaptureScreenshotAsync(id);
+            // 包成对象返回：ApiResult.Success(string) 会把字符串当成 message
+            return image == null ? ApiResult.Fail("暂时无法获取浏览器画面") : ApiResult.Success(new { image });
+        }
+
+        /// <summary>
+        /// 把前端在浏览器画面上的点击、拖动、输入转发给扫码浏览器，用于完成抖音的身份验证
+        /// </summary>
+        [HttpPost("qr/action")]
+        public async Task<IActionResult> PerformQrLoginAction([FromQuery] string id, [FromBody] DouyinQrLoginActionDto action)
+        {
+            var done = await qrLoginService.PerformActionAsync(id, action);
+            return done ? ApiResult.Success() : ApiResult.Fail("操作未能发送到浏览器");
+        }
+
+        /// <summary>
+        /// 取消扫码并释放浏览器
+        /// </summary>
+        [HttpPost("qr/cancel")]
+        public IActionResult CancelQrLogin([FromQuery] string id)
+        {
+            qrLoginService.Cancel(id);
+            return ApiResult.Success();
+        }
+
+        /// <summary>
         /// 非docker初始化
         /// </summary>
         [HttpPost("deskinit")]
         [AllowAnonymous]
-        public async Task<IActionResult> DeskInitAsync([FromBody] DouyinCookie dyUserCookies)
+        public async Task<IActionResult> DeskInitAsync(
+            [FromBody] DeskInitRequest dyUserCookies,
+            CancellationToken cancellationToken)
         {
             // 1. 基础赋值
             dyUserCookies.Id = IdGener.GetLong().ToString();
@@ -229,7 +362,40 @@ namespace dy.net.Controllers
             dyUserCookies.StatusMsg = "正常";
             // 4. 保存到数据库
             var saved = await dyCookieService.Add(dyUserCookies);
-            return saved ? ApiResult.Success() : ApiResult.Fail("添加失败");
+            if (!saved)
+            {
+                return ApiResult.Fail("添加失败");
+            }
+
+            if (!string.Equals(
+                DatabaseKinds.Normalize(dyUserCookies.DatabaseType),
+                DatabaseKinds.Sqlite,
+                StringComparison.Ordinal))
+            {
+                try
+                {
+                    var migration = await databaseMigrationService.MigrateAsync(
+                        new DatabaseMigrationRequest
+                        {
+                            DbType = dyUserCookies.DatabaseType,
+                            ConnectionString = dyUserCookies.DatabaseConnectionString,
+                            Host = dyUserCookies.DatabaseHost,
+                            Port = dyUserCookies.DatabasePort,
+                            UserName = dyUserCookies.DatabaseUserName,
+                            Password = dyUserCookies.DatabasePassword,
+                            DatabaseName = dyUserCookies.DatabaseName
+                        }, cancellationToken);
+                    applicationRestartService.RestartAfterResponse();
+                    return ApiResult.Success(migration, "初始化及数据库迁移成功，后台服务正在热重启");
+                }
+                catch (Exception ex)
+                {
+                    Serilog.Log.Error(ex, "初始化阶段数据库迁移失败");
+                    return ApiResult.Fail($"Cookie 配置已保存，但数据库迁移失败：{ex.GetBaseException().Message}");
+                }
+            }
+
+            return ApiResult.Success();
         }
 
         private static (bool Success, string Message) ValidatePaths(DouyinCookie cookie, StorageType storageType)
@@ -291,7 +457,7 @@ namespace dy.net.Controllers
             var result = await dyCookieService.Switch(dto);
             if (result)
             {
-                ReStartJob();
+                await ReStartJobAsync();
                 return ApiResult.Success();
             }
             return ApiResult.Fail("添加失败");
@@ -331,7 +497,7 @@ namespace dy.net.Controllers
                 var result = await dyCookieService.Add(dyUserCookies);
                 if (result)
                 {
-                    ReStartJob();
+                    await ReStartJobAsync();
                     return ApiResult.Success();
                 }
                 return ApiResult.Fail("添加失败");
@@ -342,7 +508,7 @@ namespace dy.net.Controllers
                 if (result)
                 {
                     await _videoTaskService.ResetSourceHealthAsync(dyUserCookies.Id);
-                    ReStartJob();
+                    await ReStartJobAsync();
                     return ApiResult.Success();
                 }
                 return ApiResult.Fail("更新失败");
@@ -381,7 +547,7 @@ namespace dy.net.Controllers
             var count = await dyCookieService.DeleteByIdsAsync(new List<string> { id });
             if (count > 0)
             {
-                ReStartJob();
+                await ReStartJobAsync();
             }
             return ApiResult.Success(count);
         }
@@ -405,9 +571,10 @@ namespace dy.net.Controllers
                     Serilog.Log.Debug("仅同步新视频配置已生效,后续所有类型的视频同步将只会读取最近一页约20条数据");
                 }
 
-                ReStartJob();
+                await ReStartJobAsync();
+                return ApiResult.Success(true);
             }
-            return ApiResult.Success(update);
+            return ApiResult.Fail("配置未更新，请刷新页面后重试");
         }
 
         /// <summary>
@@ -430,12 +597,11 @@ namespace dy.net.Controllers
         }
 
 
-        private void ReStartJob()
+        private async Task ReStartJobAsync()
         {
             var config = commonService.GetConfig();
             if (config != null)
-                quartzJobService.InitOrReStartAllJobs(config.Cron.ToString());
-            //避免前端等待
+                await quartzJobService.InitOrReStartAllJobs(config.Cron.ToString());
         }
         /// <summary>
         /// 镜像标签
@@ -449,6 +615,37 @@ namespace dy.net.Controllers
             tag = deploy == "fn" ? "fn_" + Appsettings.Get("fnVersion") : tag;
             deploy = deploy == "fn" ? "fnos" : "docker";
             return ApiResult.Success(new { tag, deploy });
+        }
+
+        /// <summary>列出 Docker Compose 中挂载到容器、且挂载目录名以 dyapp_ 开头的扩展存储根目录。</summary>
+        [HttpGet("storage/expansion-roots")]
+        public IActionResult GetDockerStorageExpansionRoots()
+        {
+            var roots = new SortedSet<string>(StringComparer.Ordinal);
+            if (!string.Equals(Appsettings.Get("deploy"), "fn", StringComparison.OrdinalIgnoreCase)
+                && OperatingSystem.IsLinux()
+                && System.IO.File.Exists("/proc/self/mountinfo"))
+            {
+                foreach (var line in System.IO.File.ReadLines("/proc/self/mountinfo"))
+                {
+                    var fields = line.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                    if (fields.Length < 5) continue;
+
+                    var mountPath = fields[4]
+                        .Replace("\\040", " ")
+                        .Replace("\\011", "\t")
+                        .Replace("\\012", "\n")
+                        .Replace("\\134", "\\");
+                    var directoryName = Path.GetFileName(mountPath.TrimEnd(Path.DirectorySeparatorChar));
+                    if (directoryName.StartsWith("dyapp_", StringComparison.OrdinalIgnoreCase)
+                        && Directory.Exists(mountPath))
+                    {
+                        roots.Add(mountPath);
+                    }
+                }
+            }
+
+            return ApiResult.Success(roots.ToArray());
         }
 
         [AllowAnonymous]

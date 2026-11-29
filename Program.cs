@@ -1,4 +1,4 @@
-﻿using dy.net.extension;
+using dy.net.extension;
 using dy.net.service;
 using dy.net.utils;
 using Serilog;
@@ -6,6 +6,8 @@ using System.Reflection;
 using System.Text;
 using Microsoft.AspNetCore.DataProtection;
 using dy.net.storage;
+using System.Text.Encodings.Web;
+using System.Text.Unicode;
 
 namespace dy.net
 {
@@ -37,9 +39,19 @@ namespace dy.net
             ConfigureServices(builder.Services, builder.Configuration, builder.Environment, dbPath);
             // 构建应用
             var app = builder.Build();
+
+            // 数据库建库/CodeFirst 只在启动阶段执行一次，完成后才开始接受请求。
+            await app.Services.InitializeDatabaseAsync();
+
+            using (var scope = app.Services.CreateScope())
+            {
+                var config = scope.ServiceProvider.GetRequiredService<DouyinCommonService>().GetConfig();
+                ServiceExtension.SetDebugLoggingEnabled(config?.DebugLogEnabled != false);
+            }
+
             // 配置中间件
             ConfigureMiddleware(app, builder.Environment);
-            Log.Debug($"dy.sync app is started successfully  on  {DefaultListenUrl}");
+            Log.Information($"dysync.net is run successfully  on  {DefaultListenUrl}");
             // 初始化应用服务
             await InitApplicationServices(app, isDevelopment, dbPath);
             upgradeBackup.MarkSchemaReady();
@@ -112,6 +124,7 @@ namespace dy.net
                 }
                 else
                 {
+                    Log.Error($"未找到配置文件 {configFileName}，已检查以下路径：{string.Join("; ", candidateBasePaths)}");
                     // 未找到配置文件，抛出明确异常（或根据需求调整为兜底逻辑）
                     throw new FileNotFoundException(
                         $"未找到配置文件 {configFileName}，已检查以下路径：{string.Join("; ", candidateBasePaths)}",
@@ -144,16 +157,39 @@ namespace dy.net
             services.AddSnowFlakeId(options => options.WorkId = new Random().Next(1, 100));
 
             // MVC控制器+异常拦截器
-            services.AddControllers().AddGlobalExceptionFilter();
+            services.AddControllers()
+                .AddJsonOptions(options =>
+                    options.JsonSerializerOptions.Encoder =
+                        JavaScriptEncoder.Create(UnicodeRanges.All))
+                .AddGlobalExceptionFilter();
 
             // HTTP客户端
             services.AddHttpClients();
 
             // 数据库
-            services.AddSqlsugar(dbPath);
+            if (!string.IsNullOrWhiteSpace(dbPath))
+            {
+                // 飞牛的数据目录与数据库类型无关；切换到 MySQL/PostgreSQL 后
+                // 仍需把自定义音频保存在原持久化目录。
+                ServiceExtension.FnDataFolder = Path.Combine(dbPath, "mp3");
+                Directory.CreateDirectory(ServiceExtension.FnDataFolder);
+            }
+            var databaseConfiguration = new DatabaseConfigurationService(config, dbPath);
+            services.AddSingleton(databaseConfiguration);
+            services.AddSqlsugar(databaseConfiguration);
 
             // 定时任务
-            services.AddQuartzService(dbPath);
+            services.AddQuartzService(databaseConfiguration);
+
+            // 需要明确生命周期或运行时构造参数的服务先手动注册；
+            // 约定扫描会跳过已经注册的具体服务类型。
+            services.AddScoped<DatabaseMigrationService>();
+            services.AddSingleton<ApplicationRestartService>();
+            services.AddSingleton<DatabaseMigrationJobService>();
+            services.AddHostedService(provider =>
+                provider.GetRequiredService<DatabaseMigrationJobService>());
+            // 扫码会话保存在内存里，必须是单例
+            services.AddSingleton<DouyinQrLoginService>();
 
             // 仓储和服务注册
             services.AddServicesFromNamespace("dy.net.repository")
@@ -184,8 +220,10 @@ namespace dy.net
             // 响应压缩
             services.AddResponseCompression();
 
-            // JWT认证
-            services.ConfigureJwtAuthentication();
+            // JWT认证。密钥优先读取 Jwt:Key；未配置时持久化到数据库目录 jwt.key。
+            var jwtTokenService = new JwtTokenService(config, dbPath);
+            services.AddSingleton(jwtTokenService);
+            services.ConfigureJwtAuthentication(jwtTokenService);
         }
 
 
@@ -273,7 +311,7 @@ namespace dy.net
                 // 初始化配置
                 var config = commonService.InitConfig();
 
-                //Serilog.Log.Debug("isRestart1=" + config.IsFirstRunning);
+                //Serilog.Log.Information("isRestart1=" + config.IsFirstRunning);
                 //await cookieService.UpdateCookieToSupportOldVersionAsync();
 
                 if (!isDevelopment)

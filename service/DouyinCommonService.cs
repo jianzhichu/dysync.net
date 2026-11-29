@@ -1,4 +1,5 @@
-﻿using ClockSnowFlake;
+using ClockSnowFlake;
+using dy.net.model.dto;
 using dy.net.model.entity;
 using dy.net.utils;
 using SqlSugar;
@@ -60,6 +61,7 @@ namespace dy.net.service
                     PriorityLevel = "[{\"id\":1,\"name\":\"喜欢的视频\",\"sort\":1},{\"id\":2,\"name\":\"收藏的视频\",\"sort\":2},{\"id\":3,\"name\":\"关注的视频\",\"sort\":3}]",
                     IsFirstRunning = true,
                     OnlySyncNew = true,
+                    DebugLogEnabled = true,
                     DownDynamicVideo = false,
                     KeepDynamicVideo = false,
                     MegDynamicVideo = true,
@@ -96,17 +98,55 @@ namespace dy.net.service
         {
 
             var cc = await sqlSugarClient.Queryable<AppConfig>().FirstAsync(x => x.Id == config.Id);
+            // AppConfig is a singleton record. Older clients may omit its string Id or send
+            // the default "0"; fall back to the persisted row and always preserve its key.
+            if (cc == null && (string.IsNullOrWhiteSpace(config.Id) || config.Id == "0"))
+                cc = await sqlSugarClient.Queryable<AppConfig>().FirstAsync();
             if (cc == null)
                 return false;
 
             else
             {
-                int update = await sqlSugarClient.Updateable(config).IgnoreColumns(x => new { x.IsFirstRunning }).ExecuteCommandAsync();
+                config.Id = cc.Id;
+                int update = await sqlSugarClient.Updateable(config)
+                    .IgnoreColumns(x => new { x.IsFirstRunning, x.Id })
+                    .Where(x => x.Id == cc.Id)
+                    .ExecuteCommandAsync();
                 return update > 0;
             }
 
         }
 
+        public async Task<bool> UpdateStorageRootIndexAsync(VideoTypeEnum videoType, int rootIndex)
+        {
+            var config = await sqlSugarClient.Queryable<AppConfig>().FirstAsync();
+            if (config == null)
+                return false;
+
+            switch (videoType)
+            {
+                case VideoTypeEnum.dy_favorite:
+                    return await sqlSugarClient.Updateable<AppConfig>()
+                        .SetColumns(x => x.ActiveFavoriteStorageRootIndex == rootIndex)
+                        .Where(x => x.Id == config.Id).ExecuteCommandAsync() > 0;
+                case VideoTypeEnum.dy_follows:
+                    return await sqlSugarClient.Updateable<AppConfig>()
+                        .SetColumns(x => x.ActiveFollowedStorageRootIndex == rootIndex)
+                        .Where(x => x.Id == config.Id).ExecuteCommandAsync() > 0;
+                case VideoTypeEnum.dy_mix:
+                    return await sqlSugarClient.Updateable<AppConfig>()
+                        .SetColumns(x => x.ActiveMixStorageRootIndex == rootIndex)
+                        .Where(x => x.Id == config.Id).ExecuteCommandAsync() > 0;
+                case VideoTypeEnum.dy_series:
+                    return await sqlSugarClient.Updateable<AppConfig>()
+                        .SetColumns(x => x.ActiveSeriesStorageRootIndex == rootIndex)
+                        .Where(x => x.Id == config.Id).ExecuteCommandAsync() > 0;
+                default:
+                    return await sqlSugarClient.Updateable<AppConfig>()
+                        .SetColumns(x => x.ActiveCollectStorageRootIndex == rootIndex)
+                        .Where(x => x.Id == config.Id).ExecuteCommandAsync() > 0;
+            }
+        }
         /// <summary>
         /// 重置所有Cookie的同步状态为0
         /// </summary>
@@ -140,6 +180,26 @@ namespace dy.net.service
             if (string.IsNullOrWhiteSpace(videoId)) return null;
             return await sqlSugarClient.Queryable<DouyinVideoDelete>()
                 .Where(x => x.ViedoId == videoId).OrderByDescending(x => x.DeleteTime).FirstAsync();
+        }
+
+        internal async Task<HashSet<string>> GetDeletedVideoIds(IEnumerable<string> videoIds)
+        {
+            var ids = videoIds?
+                .Where(x => !string.IsNullOrWhiteSpace(x))
+                .Distinct()
+                .ToList() ?? new List<string>();
+
+            if (!ids.Any())
+            {
+                return new HashSet<string>();
+            }
+
+            var deletedIds = await sqlSugarClient.Queryable<DouyinVideoDelete>()
+                .Where(x => ids.Contains(x.ViedoId))
+                .Select(x => x.ViedoId)
+                .ToListAsync();
+
+            return deletedIds.ToHashSet();
         }
 
         /// <summary>
@@ -236,7 +296,7 @@ namespace dy.net.service
             var exist = await sqlSugarClient.Queryable<DouyinVideo>().Where(x => x.IsMergeVideo == 1 && x.VideoSavePath.EndsWith("-poster.jpg")).AnyAsync();
             if (exist)
             {
-                // 执行更新操作
+                // 这里只修正保存路径，不改变任何统计字段，因此无需产生统计差量。
                 var updateCount = sqlSugarClient.Updateable<DouyinVideo>()
                     .SetColumns(it => new DouyinVideo
                     {
@@ -245,7 +305,7 @@ namespace dy.net.service
                     .Where(it => it.IsMergeVideo == 1 && it.VideoSavePath.EndsWith("-poster.jpg"))
                     .ExecuteCommand();
                 if (updateCount > 0)
-                    Serilog.Log.Debug($"更新了{updateCount}条图文视频存储路径,修复图文视频无法在页面播放的问题");
+                    Serilog.Log.Information($"更新了{updateCount}条图文视频存储路径,修复图文视频无法在页面播放的问题");
             }
             return true;
         }
@@ -292,7 +352,7 @@ namespace dy.net.service
         //    }, db =>
         //    {
         //        // 日志配置
-        //        db.Aop.OnLogExecuting = (sql, pars) => Serilog.Log.Debug(sql);
+        //        db.Aop.OnLogExecuting = (sql, pars) => Serilog.Log.Information(sql);
         //        db.Aop.OnError = e =>
         //        {
         //            Serilog.Log.Error(e.Message);

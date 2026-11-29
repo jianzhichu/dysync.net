@@ -13,7 +13,7 @@
 
 ## 📋 目录
 - [dysync.net - 抖音同步工具（抖小云）](#dysyncnet---抖音同步工具抖小云)
-  - [📺 Emby 播放效果预览](#-emby-播放效果预览)
+  - [📺 Emby 效果预览](#-emby-效果预览)
   - [📋 目录](#-目录)
   - [1. 获取抖音关键信息（必做！同步核心凭证）](#1-获取抖音关键信息必做同步核心凭证)
     - [1.1 提取抖音 Cookie](#11-提取抖音-cookie)
@@ -23,15 +23,36 @@
     - [2.2 升级后将本地视频迁移到 WebDAV](#22-升级后将本地视频迁移到-webdav)
     - [2.3 WebDAV 自动化与真实服务测试](#23-webdav-自动化与真实服务测试)
   - [3. 默认账号密码（首次登录用）](#3-默认账号密码首次登录用)
-  - [4. 运行方式（推荐 Docker Compose）](#4-运行方式推荐-docker-compose)
-    - [镜像版本](#镜像版本)
-    - [构建命令示例](#构建命令示例)
-      - [方式一：Docker 命令行](#方式一docker-命令行)
-    - [方式二：Docker Compose 运行（推荐）](#方式二docker-compose-运行推荐)
+  - [4. Docker 镜像与运行](#4-docker-镜像与运行)
+    - [镜像地址与版本标签](#镜像地址与版本标签)
+    - [Docker Compose 运行（推荐）](#docker-compose-运行推荐)
   - [🚀 5. 软件截图](#-5-软件截图)
   - [🚀 5. 已有功能与计划](#-5-已有功能与计划)
+  - [💖 支持项目](#-支持项目)
+    - [⭐ Star 项目](#-star-项目)
+    - [💰 赞赏支持](#-赞赏支持)
+    - [🎁 其他支持方式](#-其他支持方式)
+- [免责声明](#免责声明)
+  - [1. 授权与使用限制](#1-授权与使用限制)
+  - [2. 知识产权说明](#2-知识产权说明)
+  - [3. 风险提示与责任豁免](#3-风险提示与责任豁免)
+  - [4. 声明的修改与生效](#4-声明的修改与生效)
 
 ---
+
+## 本分支与上游合并
+
+本分支保留 fnOS 打包、OpenList 存储、任务中心、直播提醒和安全重新替换功能，并集成上游数据库切换、扫码授权、信息流及画质选项。
+
+在「同步记录」中选择单个作品的「重新替换」，或勾选多个作品后批量操作。替换会重新读取完整线上作品、下载并校验全部片段，成功后才切换记录。线上作品已下架、内容为空、部分 Live 无法获取或下载失败时，保留原记录与原文件；成功后旧文件也保留为备份，已有分享链接继续有效。开启图文/动态视频下载开关不会自动改写历史作品，可用此功能主动更新。
+
+数据库迁移使用完整业务表白名单，包括替换任务和存储配置。SQLite 回归测试默认运行；临时 MySQL/PostgreSQL 的往返迁移测试可分别通过 `DYSYNC_TEST_MYSQL`、`DYSYNC_TEST_POSTGRES` 连接字符串启用。请使用空的专用测试数据库。
+
+## 更新日志
+
+- **上游 0.3.1**：修复 FFmpeg AMD 加速问题。
+- **上游 0.3.2**：支持原画下载。
+- **上游 0.3.3**：优化。
 
 ## 1. 获取抖音关键信息（必做！同步核心凭证）
 
@@ -57,25 +78,61 @@ Cookie 及 `sec_user_id` 是同步功能的核心，需严格按步骤获取，�
 - **对于想下载博主视频，但是又不想关注博主，需要用到**
 - 1.进入博主主页，按`F12` 点击`Network` 或`网络` 筛选器里面填`/web/aweme/post` 然后切到`预览`或`preview` 展开 json数据结果 找到`aweme_list` 然后随便点开其中一个子项 即可找到`aweme_list[0].author.sec_uid` 这便是博主的uid 。后续在关注列表中，需要手动添加非关注博主同步视频时将会要用到。
 ![获取Cookie步骤](docs/finduser_id.png)
+
+### 1.3 扫码获取 Cookie（可选）
+
+在 `DY授权` 页面对应账号的操作列点 **扫码更新**，用抖音 App 扫码后先预览获取到的 `Cookie`；确认更新后，系统会校验并直接更新所选账号。手动粘贴 Cookie 的方式仍可使用。
+
+抖音的二维码接口必须由真实浏览器发起，所以扫码功能需要一个 Chromium 内核的浏览器：
+
+- **Windows / 桌面环境运行**：自动使用本机已安装的 Chrome 或 Edge，无需配置。装在非默认位置时用 `QrBrowserPath` 指定可执行文件路径。
+- **Docker 部署**：项目根目录的 `docker-compose.yml` 已包含扫码所需的 `dysync-chrome` 浏览器服务和 `QrBrowserUrl` 配置，直接使用该文件启动即可，无需再手动追加服务。
+
+
+扫码后需要身份验证时：
+
+手机和服务器不在同一网络（异地、云主机、代理）时，抖音通常会在扫码后要求额外验证。此时弹窗会自动切换到 **浏览器画面**，这是服务器上那个浏览器的实时画面，可以直接操作：
+
+- 在画面上点击、拖动、滚动，选择验证方式；
+- 需要输入验证码时，先点画面里的输入框，再在画面下方的输入栏里输入并点「发送」；
+- 验证通过后会自动继续，取到 `Cookie` 后弹窗关闭。
+
+注意事项：
+
+- 浏览器的调试端口等同于浏览器的完全控制权，不要暴露到局域网或公网。
+- 画面有一点延迟，每次操作后稍等一下再点下一步。抖音的验证方式不保证都能在这里完成，实在不行请改用手动粘贴。
+- 单独重启 `dysync` 容器后，需要把 `dysync-chrome` 也重启一次（它借用的是 `dysync` 的网络）。
+- 没有配置浏览器时点扫码会提示不可用，不影响其他功能。
+
 ---
 
-## 2. 路径映射规则（核心！错配会导致无法访问/数据丢失）
-为实现视频在 Emby/Jellyfin 中正常播放及数据持久化，需正确配置本地路径与容器路径的映射：
+## 2. Docker 路径映射与扩展存储
 
-| 存储类型     | 容器内路径      | 本地路径配置要求                                                      | 用途说明                   |
-| ------------ | --------------- | --------------------------------------------------------------------- | -------------------------- |
-| 个人收藏视频 | `/app/collect`  | 映射到本地目录（如 NAS：`/volume1/抖音/收藏`、电脑：`D:/抖音/收藏`）  | 存储同步后的收藏视频       |
-| 个人喜欢视频 | `/app/favorite` | 映射到本地目录（建议与收藏视频路径区分，如 `/volume1/抖音/喜欢`）     | 存储同步后的「我喜欢」视频 |
-| 图文视频     | `/app/images`   | 映射到本地目录（建议与收藏视频路径区分，如 `/volume1/抖音/图文视频`） | 存储同步后的「图文视频」   |
-| 指定博主视频 | `/app/uper`     | 映射到本地目录（如 `/volume1/抖音/博主作品`）                         | 存储同步后的博主视频       |
-| 指定博主视频 | `/app/mix`     | 映射到本地目录（如 `/volume1/抖音/合集`）                         | 存储同步后的合集视频       |
-| 指定博主视频 | `/app/series`     | 映射到本地目录（如 `/volume1/抖音/短剧`）                         | 存储同步后的短剧视频       |
-| 数据库文件   | `/app/db`       | 映射到本地稳定目录（如 `/volume1/抖音/db`）                   | 持久化配置、同步记录       |
-| 数据库文件   | `/app/mp3`      | 映射到本地稳定目录（如 `/volume1/抖音/mp3`）                   | 图文视频自定义音频(用于原视频音频带版权的情况)       |
+Docker Compose 的卷映射格式是 `宿主机路径:容器路径`。左侧是 NAS 或电脑上的实际目录，右侧是容器内的目录。程序和抖音授权配置使用**容器路径**；Emby/Jellyfin 访问视频时使用宿主机路径。
 
-> ✅ **关键注意**：  
-> 1. 抖音授权时配置的路径为上面 表格里面 容器内路径 如   `/app/collect` 且注意 必须是`/`开头，路径可以自己随便命名，只要保证 授权里面配的路径有在docker-compose里面添加映射即可
-> 2. 未配置路径映射时，文件仅存于容器内部，且容器删除后数据丢失。
+### 默认数据目录
+
+| 用途         | 容器路径        | 说明                                             |
+| ------------ | --------------- | ------------------------------------------------ |
+| 收藏视频     | `/app/collect`  | 默认收藏视频目录                                 |
+| 喜欢视频     | `/app/favorite` | 默认「我喜欢」视频目录                           |
+| 博主视频     | `/app/uper`     | 默认指定博主作品目录                             |
+| 合集视频     | `/app/mix`      | 默认合集目录                                     |
+| 短剧视频     | `/app/series`   | 默认短剧目录                                     |
+| 配置和数据库 | `/app/db`       | 建议持久化映射，避免重建容器后丢失配置和同步记录 |
+| 自定义音频   | `/app/mp3`      | 图文或动态视频合成时使用                         |
+
+账号授权中填写的保存路径必须是容器内路径，例如 `/app/collect`。不要把宿主机路径（例如 `/volume1/video`）填进授权配置。
+
+### 扩展存储目录
+
+需要增加磁盘空间时，在 Compose 的 `volumes` 中添加扩展目录挂载。**容器路径的最后一级必须以 `dyapp_` 开头**，例如 `/app/dyapp_1`、`/app/dyapp_2`。系统配置页会自动发现这些已挂载目录，并在扩展存储下拉框中显示容器路径。
+
+选定扩展根目录后，程序会在其中按视频类型和账号自动创建子目录。例如选择 `/app/dyapp_1` 后，收藏视频会存入该根目录下的 `collect/<账号ID>`，喜欢视频则存入 `favorite/<账号ID>`。各视频类型可以分别选择存储根目录；切换根目录只影响之后下载的文件，已有文件不会搬移。切换阈值用于指定剩余空间下限，当前目录低于阈值时程序会自动切换到其他可用目录；没有目录满足阈值时会跳过本次下载。新增或修改 Compose 挂载后，需要重新创建容器，随后再到系统配置页选择目录。
+
+FN 桌面版不使用 Docker 挂载：扩展存储根目录直接填写设备上的实际路径；多个目录用英文分号 `;` 分隔，例如 `/volume2/video/dysync-extension-1;/volume2/video/dysync-extension-2`。
+
+> 未映射到宿主机的文件只存在于容器内，删除或重建容器可能导致文件丢失。请持久化映射 `/app/db` 和需要保留的视频目录。
 
 ![路径配置示例](docs/auth2.png)
 
@@ -184,102 +241,80 @@ AList 和 OpenList 的历史 WebDAV 兼容实测默认跳过；需要验证旧�
 
 ---
 
-## 4. 运行方式（推荐 Docker Compose）
+## 4. Docker 镜像与运行
 
-### 镜像版本
+### 镜像地址与版本标签
 
-| 镜像标签          | 架构           |
-| ----------------- | -------------- |
-| `beta_2.2.0`      | x86_64 (amd64) |
-| `arm_2.2.0`       | ARM64          |
-| `latest`          | x86_64 (amd64) |
+| 设备架构       | 镜像地址                                       |
+| -------------- | ---------------------------------------------- |
+| x86_64 / amd64 | `ccr.ccs.tencentyun.com/jianzhichu/dysync`     |
+| ARM64          | `ccr.ccs.tencentyun.com/jianzhichu/dysync_arm` |
 
+以下 Compose 示例使用 `latest` 标签。
 
-### 构建命令示例
+### Docker Compose 运行（推荐）
 
-将下方命令中的「本地路径」替换为你的实际路径，终端执行即可：
+项目根目录已提供完整的 `docker-compose.yml`，包含应用和扫码浏览器服务。部署前请按实际环境修改 NAS 卷路径、数据库连接信息；ARM64 设备请切换到 ARM 镜像。确认配置后，在项目根目录执行：
 
+<span style="color: red; font-weight: bold;">需要注意：unraid玩家可能需要增加 user配置 --user 1000:100</span>
 
-### 方式一：Docker Compose 运行（推荐）
-创建 docker-compose.yml 文件，复制以下内容，替换「本地路径」后执行 docker-compose up -d：
-
-<span style="color: red; font-weight: bold;">需要注意：unraid玩家需要增加 user配置 --user 1000:100</span>
-
-```yaml
-
-services:
-  dysync:
-    image: ccr.ccs.tencentyun.com/jianzhichu/dysync:beta_2.2.0
-    container_name: dysync2026  # 容器名称
-    restart: unless-stopped     # 始终重启容器，除非容器被手动停止或Docker服务停止
-    ports:
-      - "10101:10101" 
-    volumes:
-      # 基础路径映射
-      - /vol2/1000/media/dysync/db:/app/db          # 数据库目录（持久化配置和同步记录）
-      # 默认音频目录（用于图文/动态视频合成，版权受限音频的替代）
-      - /vol2/1000/media/dysync/mp3:/app/mp3         
-      # 账号1 - 视频存储目录
-      - /vol2/1000/media/dysync/dy1/coll:/app/collect   # 个人收藏视频
-      - /vol2/1000/media/dysync/dy1/fav:/app/favorite   # 个人喜欢视频
-      - /vol2/1000/media/dysync/dy1/up:/app/uper        # 指定博主视频
-      - /vol2/1000/media/dysync/dy1/mix:/app/mix        # 合集（不需要可删除）
-      - /vol2/1000/media/dysync/dy1/series:/app/series  # 短剧（不需要可删除）
-      
-      # 账号2 - 多账号路径映射示例（可选：授权时可复用账号1路径）
-      - /vol2/1000/media/dysync/dy2/collect:/app/collect2 
-      - /vol2/1000/media/dysync/dy2/fav:/app/favorite2  
-      - /vol2/1000/media/dysync/dy2/up:/app/uper2
-
-    network_mode: bridge
-    dns:
-      - 223.5.5.5  # 阿里云DNS（备用）
-      - 114.114.114.114  # 国内114 DNS（提升国内访问稳定性）
-    deploy:
-      resources: 
-        limits:  
-          memory: 250m  # 限制内存占用≤250MB（图文视频下载场景不建议设置）
-
-```
-
-  另一个版本去掉了所有视频存储路径设置项，docker只需要映射3个路径就可以,但是！！！
-  不兼容老的版本，如果觉得这种方式好一些可以重新部署。其他没什么变化。
-  所有路径都变成 根目录/cookie名字/视频类型/(如果是合集或者短剧这里还有一层)/合集或短剧/名称/视频文件
-
-```
+```bash
 services:
   dysync:
     image: ccr.ccs.tencentyun.com/jianzhichu/dysync:latest
-    container_name: dysync_latest  # 容器自定义名称
-    restart: unless-stopped     # 容器非手动停止则自动重启
+    # ARM64 设备：注释上面的 x86 镜像，改用下面这一行。
+    # image: ccr.ccs.tencentyun.com/jianzhichu/dysync_arm:latest
+    container_name: dysync2026
+    restart: unless-stopped
     ports:
-      - "10110:10101"           # 端口映射
+      - "10101:10101"
     environment:
-      # 限制GC堆最大内存为100MB（100*1024*1024=104857600，可根据需求调整）
-      - COMPlus_GCHeapHardLimit=154857600
-      # 禁用服务器GC，改用工作站GC（轻量应用更友好）
+      # 扫码登录用的 Chromium 调试地址；浏览器服务与本服务共享网络命名空间。
+      - QrBrowserUrl=http://127.0.0.1:9222
       - COMPlus_GCServer=0
-      # 可选：强制GC回收后释放内存给操作系统（Linux专属）
       - COMPlus_GCConserveMemory=1
-      # 可选：显示GC日志（排查内存问题时用）
-      # - COMPlus_GCLogFile=/app/gc.log
-    
+      # 按实际数据库设置修改以下连接信息。
+      - DB_TYPE=MySql
+      - DB_HOST=192.168.2.11
+      - DB_PORT=3306
+      - DB_NAME=dysync
+      - DB_USER=dysync
+      - DB_PASSWORD=111
     volumes:
-      # 基础路径映射 - 主账号（账号1）
-      - /vol2/1000/media/dy001/db:/app/db          # 数据库目录（持久化配置和同步记录）
-      - /vol2/1000/media/dy001/mp3:/app/mp3        # 备用音频目录（版权音频无法下载时使用）
-      - /vol2/1000/media/dy001/:/app/data  # 视频存储目录
-    
-
+      # NAS 上的持久化数据库、音频和媒体目录；按实际路径修改。
+      - /vol2/1000/media/dysync/db:/app/db
+      - /vol2/1000/media/dysync/mp3:/app/mp3
+      - /vol2/1000/media/dysync/dy1/coll:/app/collect
+      - /vol2/1000/media/dysync/dy1/fav:/app/favorite
+      - /vol2/1000/media/dysync/dy1/up:/app/uper
+      - /vol2/1000/media/dysync/dy1/mix:/app/mix
+      - /vol2/1000/media/dysync/dy1/series:/app/series
+      # 更多账号可照此增加路径映射，例如：
+      - /vol2/1000/media/dysync/dy2/collect:/app/collect2
+      - /vol2/1000/media/dysync/dy2/fav:/app/favorite2
+      - /vol2/1000/media/dysync/dy2/up:/app/uper2
     network_mode: bridge
     dns:
-      - 223.5.5.5  # 阿里云DNS（备用）
-      - 114.114.114.114  # 国内114 DNS（提升国内访问稳定性）
-    deploy:
-      resources: 
-        limits:  
-          memory: 211m  # 限制内存占用≤250MB（图文视频下载场景不建议设置）
+      - 223.5.5.5
+      - 114.114.114.114
+    # 可选：Linux NAS 支持 VAAPI 且存在 /dev/dri 时启用硬件转码。
+    # devices:
+    #   - /dev/dri:/dev/dri
+
+  dysync-chrome:
+    image: chromedp/headless-shell:latest
+    container_name: dysync-chrome
+    restart: unless-stopped
+    depends_on:
+      - dysync
+    # 只在 dysync 的容器网络内开放调试端口，不要映射到 NAS 主机。
+    network_mode: "service:dysync"
+    # 如需验证码画面显示中文，可挂载包含 .ttf/.otf/.ttc 的字体目录。
+    # volumes:
+    #   - /vol2/1000/media/dysync/fonts:/usr/share/fonts/truetype/dysync:ro
+
 ```
+
 
 ## 🚀 5. 软件截图
 
@@ -349,7 +384,7 @@ services:
 
 19. ✅ 增加一个工具dy.cookie.exe在源码根目录，可以快速重置失效cookie,操作说明（一步一步操作即可）。
 
-
+20. ✅ DY授权页支持扫码获取 Cookie 和 secUserId（需要浏览器，见 1.3）。
 ## 💖 支持项目
 
 如果这个项目对你有帮助，欢迎通过以下方式支持：
@@ -361,8 +396,8 @@ services:
 
 - 扫码请作者喝杯奶茶 ☕
 
-|                微信支付                 |                  支付宝                  |
-| :-------------------------------------: | :--------------------------------------: |
+|               微信支付                |                 支付宝                 |
+| :-----------------------------------: | :------------------------------------: |
 | <img src="docs/wx.jpg" width="300" /> | <img src="docs/zfb.jpg" width="300" /> |
 
 ### 🎁 其他支持方式

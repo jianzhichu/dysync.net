@@ -1,4 +1,4 @@
-﻿using dy.net.model.dto;
+using dy.net.model.dto;
 using Serilog;
 using System.Diagnostics;
 using System.Globalization;
@@ -6,30 +6,340 @@ using System.Text;
 
 namespace dy.net.utils
 {
+    // ===== 新增：硬件加速类型枚举 =====
+    public enum HardwareAccelerationType
+    {
+        None,
+        Nvenc,
+        Qsv,
+        Amf,
+        Vaapi
+    }
+
     public class FFmpegHelper : IDisposable
     {
         private string _ffmpegExecutablePath;
         private string _ffprobeExecutablePath;
 
-        public FFmpegHelper()
+        // ===== 新增：硬件加速状态 =====
+        private HardwareAccelerationType _hwAccelType = HardwareAccelerationType.None;
+        private string _vaapiDevicePath;
+        private static readonly object HardwareAccelerationDetectionLock = new object();
+        private static bool _hardwareAccelerationDetectionCompleted;
+        private static HardwareAccelerationType _detectedHardwareAccelerationType = HardwareAccelerationType.None;
+        private static string _detectedVaapiDevicePath;
+        private bool _useHardwareAcceleration = true;
+        public bool UseHardwareAcceleration
         {
+            get => _useHardwareAcceleration;
+            set
+            {
+                if (_useHardwareAcceleration == value) return;
+                _useHardwareAcceleration = value;
+                DetectHardwareAcceleration();
+            }
+        }
+
+        public FFmpegHelper() : this(true)
+        {
+        }
+
+        public FFmpegHelper(bool useHardwareAcceleration)
+        {
+            _useHardwareAcceleration = useHardwareAcceleration;
             if (Appsettings.Get("deploy") == "fn")
             {
                 _ffmpegExecutablePath = "/usr/bin/ffmpeg";
                 _ffprobeExecutablePath = "/usr/bin/ffprobe";
             }
-            else
+            else if (OperatingSystem.IsWindows())
             {
+                // ===== 修正：Windows 环境（Debug/Release 都走这里） =====
+                // 之前用 #if DEBUG 判断，导致 Debug 编译的 dll 丢进 Docker 后
+                // 仍然使用 Windows 路径，造成 "No such file or directory"。
+                // 改为直接判断操作系统，无论 Debug/Release、无论部署到哪都不会错。
 #if DEBUG
-                // Debug 环境，通常是 Windows
                 _ffmpegExecutablePath = "E:\\down\\ffmpeg\\bin\\ffmpeg.exe";
                 _ffprobeExecutablePath = "E:\\down\\ffmpeg\\bin\\ffprobe.exe";
 #else
-                // Release 环境，通常是 Docker Linux
-                  _ffmpegExecutablePath = "ffmpeg";
-                  _ffprobeExecutablePath = "ffprobe";
+                _ffmpegExecutablePath = "ffmpeg.exe";
+                _ffprobeExecutablePath = "ffprobe.exe";
 #endif
             }
+            else
+            {
+                // ===== 修正：Linux / Docker / macOS 环境 =====
+                _ffmpegExecutablePath = "ffmpeg";
+                _ffprobeExecutablePath = "ffprobe";
+            }
+
+            // ===== 新增：构造函数末尾检测硬件加速 =====
+            DetectHardwareAcceleration();
+        }
+
+        // ===== 新增：检测可用的硬件加速编码器（实测版，避免"能列出但用不了"） =====
+        // 优先级：QSV > NVENC > AMD AMF > VAAPI > 软件编码
+        private void DetectHardwareAcceleration()
+        {
+            if (!UseHardwareAcceleration)
+            {
+                _hwAccelType = HardwareAccelerationType.None;
+                _vaapiDevicePath = null;
+                return;
+            }
+
+            lock (HardwareAccelerationDetectionLock)
+            {
+                if (_hardwareAccelerationDetectionCompleted)
+                {
+                    _hwAccelType = _detectedHardwareAccelerationType;
+                    _vaapiDevicePath = _detectedVaapiDevicePath;
+                    return;
+                }
+
+                ProbeHardwareAcceleration();
+                _detectedHardwareAccelerationType = _hwAccelType;
+                _detectedVaapiDevicePath = _vaapiDevicePath;
+                _hardwareAccelerationDetectionCompleted = true;
+            }
+        }
+
+        private void ProbeHardwareAcceleration()
+        {
+            // In Linux containers, do not probe encoders unless GPU device nodes are exposed.
+            if (OperatingSystem.IsLinux() && IsRunningInContainer() && !HasGpuDeviceExposed())
+            {
+                _hwAccelType = HardwareAccelerationType.None;
+                _vaapiDevicePath = null;
+                return;
+            }
+
+            if (TryEncodeWith("h264_qsv", new[] { "-preset", "medium", "-global_quality", "23" }))
+            {
+                _hwAccelType = HardwareAccelerationType.Qsv;
+                return;
+            }
+
+            if (TryEncodeWith("h264_nvenc", new[] { "-preset", "p4", "-rc", "vbr", "-cq", "23", "-b:v", "0" }))
+            {
+                _hwAccelType = HardwareAccelerationType.Nvenc;
+                return;
+            }
+
+            if (TryEncodeWith("h264_amf", new[] { "-quality", "balanced", "-rc", "cqp", "-qp_i", "23", "-qp_p", "23" }))
+            {
+                _hwAccelType = HardwareAccelerationType.Amf;
+                return;
+            }
+
+            if (OperatingSystem.IsLinux())
+            {
+                var vaapiDevice = GetVaapiDevicePath();
+                if (vaapiDevice != null && TryEncodeWith(
+                    "h264_vaapi",
+                    new[] { "-qp", "23" },
+                    new[] { "-vaapi_device", vaapiDevice },
+                    "format=nv12,hwupload"))
+                {
+                    _hwAccelType = HardwareAccelerationType.Vaapi;
+                    _vaapiDevicePath = vaapiDevice;
+                    return;
+                }
+            }
+
+            _hwAccelType = HardwareAccelerationType.None;
+            _vaapiDevicePath = null;
+        }
+
+        private static bool IsRunningInContainer()
+        {
+            return string.Equals(
+                       Environment.GetEnvironmentVariable("DOTNET_RUNNING_IN_CONTAINER"),
+                       "true",
+                       StringComparison.OrdinalIgnoreCase)
+                   || File.Exists("/.dockerenv")
+                   || File.Exists("/run/.containerenv");
+        }
+
+        private static bool HasGpuDeviceExposed()
+        {
+            try
+            {
+                if (Directory.Exists("/dev/dri") && Directory.GetFiles("/dev/dri", "renderD*").Length > 0)
+                    return true;
+            }
+            catch (IOException)
+            {
+                // 设备目录不可读时按未暴露设备处理。
+            }
+            catch (UnauthorizedAccessException)
+            {
+                // 设备目录不可读时按未暴露设备处理。
+            }
+
+            return File.Exists("/dev/nvidia0") && File.Exists("/dev/nvidiactl");
+        }
+
+        private bool TryEncodeWith(string encoder, string[] extraArgs, string[] beforeInputArgs = null, string videoFilter = null)
+        {
+            try
+            {
+                var args = new List<string>
+                {
+                    "-hide_banner", "-loglevel", "error"
+                };
+                if (beforeInputArgs != null) args.AddRange(beforeInputArgs);
+                args.AddRange(new[] { "-f", "lavfi", "-i", "color=red:s=256x256:d=1" });
+                if (!string.IsNullOrWhiteSpace(videoFilter)) args.AddRange(new[] { "-vf", videoFilter });
+                args.AddRange(new[] { "-c:v", encoder });
+                args.AddRange(extraArgs);
+                args.AddRange(new[] { "-f", "null", "-" });
+
+                var psi = new ProcessStartInfo
+                {
+                    FileName = _ffmpegExecutablePath,
+                    RedirectStandardOutput = false,
+                    RedirectStandardError = true,
+                    UseShellExecute = false,
+                    CreateNoWindow = true
+                };
+                foreach (var a in args) psi.ArgumentList.Add(a);
+
+                using (var p = new Process { StartInfo = psi })
+                {
+                    var errorBuilder = new StringBuilder();
+                    p.ErrorDataReceived += (_, e) =>
+                    {
+                        if (!string.IsNullOrEmpty(e.Data)) errorBuilder.AppendLine(e.Data);
+                    };
+                    if (!p.Start()) return false;
+                    p.BeginErrorReadLine();
+
+                    // ===== 改动点 A：加 5 秒超时，避免探测卡死导致构造函数永久阻塞 =====
+                    if (!p.WaitForExit(5000))
+                    {
+                        try { p.Kill(entireProcessTree: true); } catch { }
+                        p.WaitForExit();
+                        //Log.Information($"硬件编码器 {encoder} 探测超时（5秒）");
+                        return false;
+                    }
+
+                    p.WaitForExit(); // Drain asynchronous stderr callbacks.
+                    string err = errorBuilder.ToString();
+                    if (p.ExitCode == 0) return true;
+                    //Log.Information($"硬件编码器 {encoder} 探测失败（退出码 {p.ExitCode}）：{err.Trim()}");
+                    return false;
+                }
+            }
+            catch (Exception ex)
+            {
+                Log.Error($"硬件编码器 {encoder} 探测异常：{ex.Message}");
+                return false;
+            }
+        }
+
+        private static string GetVaapiDevicePath()
+        {
+            try
+            {
+                const string driDirectory = "/dev/dri";
+                if (!Directory.Exists(driDirectory)) return null;
+                return Directory.GetFiles(driDirectory, "renderD*")
+                    .OrderBy(path => path, StringComparer.Ordinal)
+                    .FirstOrDefault();
+            }
+            catch (Exception ex)
+            {
+                Log.Information("查找 VAAPI render device 失败：{Message}", ex.Message);
+                return null;
+            }
+        }
+
+        // ===== 新增：根据硬件加速类型向参数列表追加视频编码参数 =====
+        private void AppendVideoEncoderArgs(List<string> arguments)
+        {
+            switch (_hwAccelType)
+            {
+                case HardwareAccelerationType.Qsv:
+                    arguments.AddRange(new[]
+                    {
+                        "-c:v", "h264_qsv",
+                        "-preset", "medium",
+                        "-global_quality", VideoCrf.ToString(CultureInfo.InvariantCulture)
+                    });
+                    break;
+
+                case HardwareAccelerationType.Nvenc:
+                    arguments.AddRange(new[]
+                    {
+                        "-c:v", "h264_nvenc",
+                        "-preset", "p4",
+                        "-rc", "vbr",
+                        "-cq", VideoCrf.ToString(CultureInfo.InvariantCulture),
+                        "-b:v", "0"
+                    });
+                    break;
+
+                case HardwareAccelerationType.Amf:
+                    arguments.AddRange(new[]
+                    {
+                        "-c:v", "h264_amf",
+                        "-quality", "balanced",
+                        "-rc", "cqp",
+                        "-qp_i", VideoCrf.ToString(CultureInfo.InvariantCulture),
+                        "-qp_p", VideoCrf.ToString(CultureInfo.InvariantCulture)
+                    });
+                    break;
+
+                case HardwareAccelerationType.Vaapi:
+                    if (!string.IsNullOrWhiteSpace(_vaapiDevicePath))
+                        arguments.InsertRange(1, new[] { "-vaapi_device", _vaapiDevicePath });
+                    arguments.AddRange(new[]
+                    {
+                        "-c:v", "h264_vaapi",
+                        "-qp", VideoCrf.ToString(CultureInfo.InvariantCulture)
+                    });
+                    AppendVaapiUploadFilter(arguments);
+                    break;
+
+                default:
+                    // 未检测到硬件加速，保持原有软件编码参数
+                    arguments.AddRange(new[]
+                    {
+                        "-c:v", VideoCodec,
+                        "-preset", VideoPreset,
+                        "-crf", $"{VideoCrf}"
+                    });
+                    break;
+            }
+        }
+
+        private static void AppendVaapiUploadFilter(List<string> arguments)
+        {
+            var videoFilterIndex = arguments.FindLastIndex(arg => arg == "-vf");
+            if (videoFilterIndex >= 0 && videoFilterIndex + 1 < arguments.Count)
+            {
+                arguments[videoFilterIndex + 1] += ",format=nv12,hwupload";
+                return;
+            }
+
+            var complexFilterIndex = arguments.FindLastIndex(arg => arg == "-filter_complex");
+            if (complexFilterIndex >= 0 && complexFilterIndex + 1 < arguments.Count)
+            {
+                var graph = arguments[complexFilterIndex + 1];
+                var outputLabelIndex = graph.LastIndexOf("[v]", StringComparison.Ordinal);
+                if (outputLabelIndex >= 0)
+                {
+                    arguments[complexFilterIndex + 1] = graph.Insert(outputLabelIndex, ",format=nv12,hwupload");
+                }
+            }
+        }
+
+        private void AppendOutputPixelFormat(List<string> arguments)
+        {
+            // VAAPI 输出使用硬件帧，不应再强制指定软件 yuv420p。
+            if (_hwAccelType != HardwareAccelerationType.Vaapi)
+                arguments.InsertRange(arguments.Count - 1, new[] { "-pix_fmt", "yuv420p" });
         }
 
         private Process _ffmpegProcess;
@@ -48,179 +358,67 @@ namespace dy.net.utils
         public string AudioCodec { get; set; } = "aac";
         public string AudioBitrate { get; set; } = "192k";
 
+
+
+        // ===== 改动点 B（路线 3 核心）：新增图片预处理方法 =====
         /// <summary>
-        /// 将多张图片和一个音频文件合成为视频（最终终极版）。
+        /// 图片预处理：等比缩放 + 黑边填充到目标尺寸，输出 jpg。
+        /// 目的：把 scale/pad 从主合成命令里剥离，让 GPU 编码器被喂饱。
+        /// 使用局部 Process 状态，不依赖 _ffmpegProcess，可安全并行调用。
         /// </summary>
-        //public async Task<string> CreateVideoFromImagesAndAudioAsync(
-        //    IEnumerable<DouyinMergeVideoDto> imageFilePaths,
-        //    string audioFilePath,
-        //    string outputVideoPath,
-        //    int VideoWidth = 1080,
-        //    int Height = 1920,
-        //    IProgress<double> progress = null,
-        //    CancellationToken cancellationToken = default)
-        //{
-        //    // 输入验证
-        //    if (imageFilePaths == null || !imageFilePaths.Any())
-        //        throw new ArgumentException("图片路径列表不能为空。", nameof(imageFilePaths));
+        private async Task PreprocessImageAsync(
+            string sourcePath,
+            string destPath,
+            int targetWidth,
+            int targetHeight,
+            CancellationToken cancellationToken)
+        {
 
-        //    if (string.IsNullOrEmpty(audioFilePath) || !File.Exists(audioFilePath))
-        //        throw new FileNotFoundException("音频文件未找到。", audioFilePath);
+            var startInfo = new ProcessStartInfo
+            {
+                FileName = _ffmpegExecutablePath,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                StandardErrorEncoding = Encoding.UTF8
+            };
 
-        //    if (string.IsNullOrEmpty(outputVideoPath))
-        //        throw new ArgumentNullException(nameof(outputVideoPath));
+            var args = new[]
+            {
+                "-y", "-hide_banner", "-loglevel", "error",
+                "-i", sourcePath,
+                "-vf", $"scale={targetWidth}:{targetHeight}:force_original_aspect_ratio=decrease,pad={targetWidth}:{targetHeight}:(ow-iw)/2:(oh-ih)/2:black",
+                "-frames:v", "1",   // 只输出一帧，防止动图/gif 输出多帧
+                "-q:v", "2",        // jpg 质量，2 已接近无损
+                destPath
+            };
+            foreach (var a in args) startInfo.ArgumentList.Add(a);
 
-        //    foreach (var imagePath in imageFilePaths)
-        //    {
-        //        if (!File.Exists(imagePath.Path))
-        //            throw new FileNotFoundException("图片文件未找到。", imagePath.Path);
-        //    }
+            using var process = new Process { StartInfo = startInfo };
+            var stderrBuilder = new StringBuilder();
+            process.ErrorDataReceived += (s, e) =>
+            {
+                if (!string.IsNullOrEmpty(e.Data)) stderrBuilder.AppendLine(e.Data);
+            };
 
-        //    var outputDirectory = Path.GetDirectoryName(outputVideoPath);
-        //    if (!string.IsNullOrEmpty(outputDirectory) && !Directory.Exists(outputDirectory))
-        //    {
-        //        Directory.CreateDirectory(outputDirectory);
-        //    }
+            process.Start();
+            process.BeginErrorReadLine();
 
-        //    // 关键步骤 1: 创建临时目录并生成有序图片序列
-        //    string tempImageDir = Path.Combine(AppContext.BaseDirectory, "temp", Guid.NewGuid().ToString());
-        //    Directory.CreateDirectory(tempImageDir);
+            using (cancellationToken.Register(() =>
+            {
+                try { if (!process.HasExited) process.Kill(entireProcessTree: true); } catch { }
+            }))
+            {
+                await process.WaitForExitAsync(cancellationToken);
+            }
 
-        //    var imageList = imageFilePaths.ToList();
-        //    try
-        //    {
-        //        for (int i = 0; i < imageList.Count; i++)
-        //        {
-        //            string sourcePath = imageList[i].Path;
-        //            string extension = Path.GetExtension(sourcePath);
-        //            string destFileName = $"temp_{i + 1:D3}{extension}";
-        //            string destPath = Path.Combine(tempImageDir, destFileName);
-        //            File.Copy(sourcePath, destPath);
-        //        }
-
-        //        string imageSequencePattern = Path.Combine(tempImageDir, "temp_%03d" + Path.GetExtension(imageList.FirstOrDefault().Path));
-        //        double imageFps = Math.Round(1.0 / ImageDisplayDurationSeconds, 2);
-
-        //        // --- 修正点 1: 整合音频时长获取逻辑 ---
-        //        // 我们不再需要 GetAudioFilterAsync，而是直接获取时长用于计算视频循环
-        //        double audioDurationSeconds = imageList.Count * ImageDisplayDurationSeconds; // 默认值为图片总时长
-        //        try
-        //        {
-        //            // 使用 ffprobe 获取音频时长
-        //            var startInfo = new ProcessStartInfo
-        //            {
-        //                FileName = _ffprobeExecutablePath,
-        //                Arguments = $"-v error -show_entries format=duration -of default=noprint_wrappers=1:nokey=1 \"{audioFilePath}\"",
-        //                RedirectStandardOutput = true,
-        //                RedirectStandardError = true,
-        //                UseShellExecute = false,
-        //                CreateNoWindow = true
-        //            };
-
-        //            using (var process = new Process { StartInfo = startInfo })
-        //            {
-        //                process.Start();
-        //                string output = await process.StandardOutput.ReadToEndAsync();
-        //                await process.WaitForExitAsync();
-
-        //                if (double.TryParse(output, out double duration))
-        //                {
-        //                    audioDurationSeconds = duration;
-        //                    //Console.WriteLine($"成功获取音频时长: {audioDurationSeconds:F2}s");
-        //                }
-        //            }
-        //        }
-        //        catch (Exception ex)
-        //        {
-        //            Serilog.Log.Error($"获取音频时长失败，将使用图片总时长 ({audioDurationSeconds:F2}s) 作为视频时长: {ex.Message}");
-        //        }
-
-        //        // 计算图片序列需要循环的次数
-        //        int loopCount = 1;
-        //        int imageCount = imageList.Count; // 要循环的图片总数（对应loop的size参数）
-        //        double singleLoopDuration = imageCount * ImageDisplayDurationSeconds;
-
-        //        if (audioDurationSeconds > singleLoopDuration)
-        //        {
-        //            loopCount = (int)Math.Ceiling(audioDurationSeconds / singleLoopDuration);
-        //            //Console.WriteLine($"图片序列将循环 {loopCount} 次以匹配音频时长");
-        //        }
-        //        // H264编码要求宽高必须为偶数 20260103
-        //        if (VideoWidth % 2 != 0)
-        //        {
-        //            VideoWidth++;
-        //        }
-        //        if (VideoHeight % 2 != 0)
-        //        {
-        //            VideoHeight++;
-        //        }
-
-        //        var arguments = new List<string>
-        //                {
-        //                    "-y", // 覆盖输出文件
-
-        //                    // 图片序列输入：保留原有逻辑，修复帧率含义（-r 是输出帧率，输入用-framerate更准确）
-        //                    "-f", "image2",
-        //                    "-framerate", imageFps.ToString(CultureInfo.InvariantCulture), // 输入帧率（图片播放速度）
-        //                    "-start_number", "0", // 序列起始编号
-        //                    "-i", imageSequencePattern, // 图片序列模板（无需引号，后续用ProcessStartInfo传参更安全）
-
-        //                    // 音频输入
-        //                    "-i", audioFilePath,
-
-        //                    // 滤镜修复：补充size参数（核心！解决Number of frames to loop is not set报错）
-        //                    // loop=循环次数:size=要循环的帧数；loop=-1表示无限循环（配合-shortest更简洁）
-        //                    "-filter_complex", $"[0:v]loop=loop={loopCount - 1}:size={imageCount}[v]",
-
-        //                    // 流映射
-        //                    "-map", "[v]",
-        //                    "-map", "1:a",
-
-        //                    // 视频编码：保留你的变量，确保兼容性
-        //                    "-c:v", VideoCodec,
-        //                    "-preset", VideoPreset,
-        //                    "-crf", $"{VideoCrf}",
-        //                    "-s", $"{VideoWidth}x{VideoHeight}",
-        //                    "-pix_fmt", "yuv420p", // 兼容所有播放器
-        //                    "-profile:v", "main",
-
-        //                    // 音频编码：标准化参数，避免无效值
-        //                    "-c:a", AudioCodec,
-        //                    "-b:a", $"{AudioBitrate}",
-        //                    "-ac", "2", // 立体声
-        //                    "-ar", "44100", // 标准采样率
-
-        //                    // 封装优化
-        //                    "-f", "mp4",
-        //                    "-movflags", "+faststart",
-
-        //                    // 同步参数：确保视频时长匹配音频
-        //                    "-shortest",
-
-        //                    // 输出路径
-        //                    outputVideoPath
-        //                };
-
-        //        // 执行命令
-        //        await ExecuteFFmpegAsync(arguments, progress, cancellationToken);
-        //        if (File.Exists(outputVideoPath))
-        //        {
-        //            return outputVideoPath;
-        //        }
-        //        else
-        //        {
-        //            throw new InvalidOperationException("视频合成失败，未生成输出文件。");
-        //        }
-        //    }
-        //    finally
-        //    {
-        //        // 清理临时目录
-        //        if (Directory.Exists(tempImageDir))
-        //        {
-        //            Directory.Delete(tempImageDir, recursive: true);
-        //        }
-        //    }
-        //}
+            if (process.ExitCode != 0)
+            {
+                throw new InvalidOperationException(
+                    $"图片预处理失败：{sourcePath}\nstderr:\n{stderrBuilder}");
+            }
+        }
 
 
         public async Task<string> CreateVideoFromImagesAndAudioAsync(
@@ -232,6 +430,7 @@ namespace dy.net.utils
        IProgress<double> progress = null,
        CancellationToken cancellationToken = default)
         {
+            Log.Information("硬件加速类型：" + _hwAccelType.ToString());
             // 输入验证
             if (imageFilePaths == null || !imageFilePaths.Any())
                 throw new ArgumentException("图片路径列表不能为空。", nameof(imageFilePaths));
@@ -263,16 +462,35 @@ namespace dy.net.utils
             var imageList = imageFilePaths.ToList();
             try
             {
-                for (int i = 0; i < imageList.Count; i++)
-                {
-                    string sourcePath = imageList[i].Path;
-                    string extension = Path.GetExtension(sourcePath);
-                    string destFileName = $"temp_{i + 1:D3}{extension}";
-                    string destPath = Path.Combine(tempImageDir, destFileName);
-                    File.Copy(sourcePath, destPath, true);
-                }
+                // H264编码要求宽高为偶数
+                if (VideoWidth % 2 != 0) VideoWidth++;
+                if (VideoHeight % 2 != 0) VideoHeight++;
 
-                string imageSequencePattern = Path.Combine(tempImageDir, "temp_%03d" + Path.GetExtension(imageList.FirstOrDefault().Path));
+                // ===== 改动点 C（路线 3 核心）：并行预处理所有图片到目标尺寸 jpg =====
+                // 并发度取 CPU 数的一半，上限 8，避免与后续主 FFmpeg 抢 CPU
+                int maxConcurrency = Math.Max(2, Math.Min(Environment.ProcessorCount / 2, 8));
+                using var semaphore = new SemaphoreSlim(maxConcurrency, maxConcurrency);
+
+                var preprocessTasks = imageList.Select(async (img, i) =>
+                {
+                    await semaphore.WaitAsync(cancellationToken);
+                    try
+                    {
+                        string destFileName = $"temp_{i + 1:D3}.jpg";
+                        string destPath = Path.Combine(tempImageDir, destFileName);
+                        await PreprocessImageAsync(img.Path, destPath, VideoWidth, VideoHeight, cancellationToken);
+                        return destPath;
+                    }
+                    finally
+                    {
+                        semaphore.Release();
+                    }
+                }).ToArray();
+
+                string[] preprocessedPaths = await Task.WhenAll(preprocessTasks);
+
+                // 输出统一为 jpg
+                string imageSequencePattern = Path.Combine(tempImageDir, "temp_%03d.jpg");
                 double imageFps = Math.Round(1.0 / ImageDisplayDurationSeconds, 2);
 
                 // 获取音频时长
@@ -316,17 +534,11 @@ namespace dy.net.utils
                     loopCount = (int)Math.Ceiling(audioDurationSeconds / singleLoopDuration);
                 }
 
-                // H264编码要求宽高为偶数
-                if (VideoWidth % 2 != 0) VideoWidth++;
-                if (VideoHeight % 2 != 0) VideoHeight++;
-
-                // ========== 核心优化：图片适配滤镜 ==========
-                // scale=iw*min({VideoWidth}/iw\,{VideoHeight}/ih):ih*min({VideoWidth}/iw\,{VideoHeight}/ih) 等比例缩放
-                // pad={VideoWidth}:{VideoHeight}:(ow-iw)/2:(oh-ih)/2:black 居中填充黑色背景
-                string fitFilter = $"scale=iw*min({VideoWidth}/iw\\,{VideoHeight}/ih):ih*min({VideoWidth}/iw\\,{VideoHeight}/ih),pad={VideoWidth}:{VideoHeight}:(ow-iw)/2:(oh-ih)/2:black";
-
-                // 组合最终滤镜：先适配尺寸，再循环
-                string filterComplex = $"[0:v]{fitFilter},loop=loop={loopCount - 1}:size={imageCount}[v]";
+                // ===== 改动点 D（路线 3 核心）：滤镜链去掉 scale/pad =====
+                // 图片已预处理为目标尺寸，主合成命令里不再需要 scale/pad
+                // 单图用 null 保持流映射一致；多图只做 loop（复制帧，CPU 开销极小）
+                bool isSingleImage = imageCount == 1;
+                string filterComplex = $"[0:v]loop=loop={loopCount - 1}:size={imageCount}[v]";
 
                 var arguments = BuildImageVideoArguments(
                     imageSequencePattern, hasAudio ? audioFilePath : null, outputVideoPath,
@@ -457,34 +669,37 @@ namespace dy.net.utils
             );
 
             // 3. 打印滤镜字符串（用于调试，验证动态尺寸是否正确）
-            //Log.Debug($"待执行的动态滤镜（适配不固定尺寸）：{videoFilter}");
+            //Log.Information($"待执行的动态滤镜（适配不固定尺寸）：{videoFilter}");
 
             // 4. 构建FFmpeg参数（无需对滤镜做任何转义，保留原有编码配置）
             var arguments = new List<string>
-    {
-        "-y",
-        "-hide_banner",
-        "-loglevel", "error",
-        "-i", videoDto.Path,
-        "-vf", // 滤镜参数标识（独立参数）
-        videoFilter, // 动态滤镜字符串（独立参数，ArgumentList自动处理逗号）
-        "-c:v", VideoCodec,
-        "-preset", VideoPreset,
-        "-crf", $"{VideoCrf}",
-        "-pix_fmt", "yuv420p",
-        "-profile:v", "main",
-        // 关键帧计算也适配动态目标宽，保留原有逻辑
-        "-g", $"{(targetWidth < 1080 ? 60 : 120)}",
-        "-sc_threshold", "0",
-        "-c:a", AudioCodec,
-        "-b:a", AudioBitrate,
-        "-ac", "2",
-        "-ar", "44100",
-        "-strict", "-2",
-        "-f", "mp4",
-        "-movflags", "+faststart",
-        tempVideoPath
-    };
+            {
+                "-y",
+                "-hide_banner",
+                "-loglevel", "error",
+                "-i", videoDto.Path,
+                "-vf", // 滤镜参数标识（独立参数）
+                videoFilter, // 动态滤镜字符串（独立参数，ArgumentList自动处理逗号）
+            };
+
+            // ===== 视频编码参数（原 -c:v / -preset / -crf 三行替换为下面这一行，其他不动） =====
+            AppendVideoEncoderArgs(arguments);
+
+            arguments.AddRange(new[]
+            {
+                "-profile:v", "main",
+                // 关键帧计算也适配动态目标宽，保留原有逻辑
+                "-g", $"{(targetWidth < 1080 ? 60 : 120)}",
+                "-c:a", AudioCodec,
+                "-b:a", AudioBitrate,
+                "-ac", "2",
+                "-ar", "44100",
+                "-strict", "-2",
+                "-f", "mp4",
+                "-movflags", "+faststart",
+                tempVideoPath
+            });
+            AppendOutputPixelFormat(arguments);
 
             try
             {
@@ -493,7 +708,7 @@ namespace dy.net.utils
 
                 if (File.Exists(tempVideoPath))
                 {
-                    //Log.Debug($"视频转封装为统一参数成功，临时路径：{tempVideoPath}");
+                    //Log.Information($"视频转封装为统一参数成功，临时路径：{tempVideoPath}");
                     return tempVideoPath;
                 }
                 else
@@ -586,7 +801,7 @@ namespace dy.net.utils
             targetWidth = targetWidth % 2 != 0 ? targetWidth + 1 : targetWidth;
             targetHeight = targetHeight % 2 != 0 ? targetHeight + 1 : targetHeight;
 
-            //Log.Debug($"动态计算最优分辨率：{targetWidth}x{targetHeight}（适配所有视频）");
+            //Log.Information($"动态计算最优分辨率：{targetWidth}x{targetHeight}（适配所有视频）");
 
             // 步骤1：创建临时文件列表
             string tempListFile = Path.Combine(AppContext.BaseDirectory, "temp", $"{Guid.NewGuid()}.txt");
@@ -670,13 +885,14 @@ namespace dy.net.utils
 
                 arguments.AddRange(new[] { "-vf", videoFilter });
 
+                // ===== 视频编码参数（原 -c:v / -preset / -crf 三行替换为下面这一行，其他不动） =====
+                AppendVideoEncoderArgs(arguments);
+
                 // 后续编码参数、执行逻辑均不变（使用基准分辨率）
                 arguments.AddRange(new[]
                 {
-            "-c:v", VideoCodec, "-preset", VideoPreset, "-crf", $"{VideoCrf}",
-            "-pix_fmt", "yuv420p", "-profile:v", "main"
+            "-profile:v", "main"
         });
-
                 arguments.AddRange(new[]
                 {
             "-c:a", AudioCodec, "-b:a", AudioBitrate,
@@ -687,6 +903,7 @@ namespace dy.net.utils
                 {
             "-f", "mp4", "-movflags", "+faststart", savePath
         });
+                AppendOutputPixelFormat(arguments);
 
                 // 执行FFmpeg命令
                 await ExecuteFFmpegAsync(arguments, progress, cancellationToken);
@@ -694,7 +911,7 @@ namespace dy.net.utils
                 // 验证输出文件
                 if (File.Exists(savePath))
                 {
-                    Log.Debug($"视频合成成功:{savePath}");
+                    Log.Information($"视频合成成功:{savePath}");
                     return savePath;
                 }
                 else
@@ -733,6 +950,7 @@ namespace dy.net.utils
                 throw new InvalidOperationException("已有一个FFmpeg进程正在运行。");
             }
 
+            _cancellationTokenSource?.Dispose();
             _cancellationTokenSource = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
 
             var startInfo = new ProcessStartInfo
@@ -752,9 +970,13 @@ namespace dy.net.utils
             }
             _ffmpegProcess = new Process { StartInfo = startInfo };
 
+            // ===== 新增：收集 stderr，便于报错时定位真实原因 =====
+            var stderrBuilder = new System.Text.StringBuilder();
+
             _ffmpegProcess.ErrorDataReceived += (sender, e) =>
             {
                 if (string.IsNullOrEmpty(e.Data)) return;
+                stderrBuilder.AppendLine(e.Data);   // ← 新增
                 //Console.WriteLine($"FFmpeg: {e.Data}");
             };
 
@@ -781,13 +1003,18 @@ namespace dy.net.utils
 
                 if (_ffmpegProcess.ExitCode != 0)
                 {
-                    throw new InvalidOperationException($"FFmpeg执行失败，退出码: {_ffmpegProcess.ExitCode}。请查看控制台输出获取详细错误信息。执行命令：ffmpeg {string.Join(" ", arguments)}");
+                    throw new InvalidOperationException(
+                        $"FFmpeg执行失败，退出码: {_ffmpegProcess.ExitCode}。\n" +
+                        $"stderr:\n{stderrBuilder}\n" +   // ← 新增
+                        $"执行命令：ffmpeg {string.Join(" ", arguments)}");
                 }
             }
             finally
             {
                 _ffmpegProcess?.Dispose();
                 _ffmpegProcess = null;
+                _cancellationTokenSource?.Dispose();
+                _cancellationTokenSource = null;
             }
         }
 

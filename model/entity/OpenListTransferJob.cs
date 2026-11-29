@@ -4,8 +4,9 @@ using SqlSugar;
 namespace dy.net.model.entity
 {
     [SugarTable(TableName = "openlist_transfer_job")]
+    // Index bounded fields only: a 2000-character path exceeds MySQL utf8mb4 key limits.
     [SugarIndex("idx_openlist_transfer_target", nameof(ConfigurationFingerprint), OrderByType.Asc,
-        nameof(LogicalTargetPath), OrderByType.Asc, nameof(Status), OrderByType.Asc)]
+        nameof(Status), OrderByType.Asc)]
     public sealed class OpenListTransferJob
     {
         [SugarColumn(IsPrimaryKey = true, Length = 50)]

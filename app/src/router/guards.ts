@@ -13,7 +13,13 @@ interface NaviGuard {
 }
 
 const loginGuard: NavigationGuard = function (to, from, next) {
-  if (!http.checkAuthorization() && !/^\/(init|login|home)?$/.test(to.fullPath)) {
+  const authorized = http.checkAuthorization();
+  if (authorized && (to.path === '/' || to.path === '/login')) {
+    const mobile = window.innerWidth < 768 || /iphone|android|ipad|mobile/i.test(navigator.userAgent);
+    next(mobile ? '/mobile' : '/dashboard');
+    return;
+  }
+  if (!authorized && !/^\/(init|login|home)?$/.test(to.path)) {
     console.log(to.fullPath)
     const account = useAccountStore();
     account.setLogged(false);

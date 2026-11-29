@@ -82,6 +82,29 @@ const routes: RouteRecordRaw[] = [
         children: null,
         component: () => import('@/pages/desk/index.vue'),
       },
+      {
+        path: '/author-videos',
+        name: 'author-videos',
+        meta: {
+          renderMenu: false,
+          view: 'blank',
+          target: '_blank',
+          cacheable: false,
+        },
+        component: () => import('@/pages/workplace/AuthorVideos.vue'),
+      },
+      {
+        // 手机端的「我的抖音」：全屏独立页面
+        path: '/me',
+        name: 'me',
+        meta: {
+          renderMenu: false,
+          view: 'blank',
+          target: '_blank',
+          cacheable: false,
+        },
+        component: () => import('@/pages/feed/index.vue'),
+      },
       // {
       //   path: '/init',
       //   name: '初始化',
@@ -131,6 +154,18 @@ const routes: RouteRecordRaw[] = [
       cacheable: false,
     },
     component: () => import('@/pages/workplace/statics.vue'),
+  },
+  {
+    path: '/douyin',
+    name: '我的抖音',
+    meta: {
+      icon: 'PlayCircleOutlined',
+      view: 'self',
+      target: '_self',
+      renderMenu: false,
+      cacheable: false,
+    },
+    component: () => import('@/pages/feed/index.vue'),
   },
   {
     path: '/workplace',
@@ -197,6 +232,18 @@ const routes: RouteRecordRaw[] = [
       cacheable: false,
     },
     component: () => import('@/pages/set/AppSet.vue'),
+  },
+  {
+    path: '/database-switch',
+    name: '源数据库',
+    meta: {
+      icon: 'DatabaseOutlined',
+      view: 'self',
+      target: '_self',
+      renderMenu: true,
+      cacheable: false,
+    },
+    component: () => import('@/pages/database/index.vue'),
   },
   // {
   //   // id: 3,

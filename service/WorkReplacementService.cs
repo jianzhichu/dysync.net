@@ -17,11 +17,12 @@ public class WorkReplacementService
     private readonly MediaStorageRouter _storage;
     private readonly DouyinCommonService _common;
     private readonly VideoTaskService _tasks;
+    private readonly DouyinVideoStatisticsService _statistics;
 
     public WorkReplacementService(ISqlSugarClient db, DouyinMigrationSourceResolver resolver,
-        WorkReplacementMediaService media, MediaStorageRouter storage, DouyinCommonService common, VideoTaskService tasks = null)
+        WorkReplacementMediaService media, MediaStorageRouter storage, DouyinCommonService common, VideoTaskService tasks = null, DouyinVideoStatisticsService statistics = null)
     {
-        _db = db; _resolver = resolver; _media = media; _storage = storage; _common = common; _tasks = tasks;
+        _db = db; _resolver = resolver; _media = media; _storage = storage; _common = common; _tasks = tasks; _statistics = statistics;
     }
 
     public virtual async Task<DouyinVideo> ReplaceAsync(DouyinReDownload job, CancellationToken token)
@@ -47,8 +48,13 @@ public class WorkReplacementService
         var work = await _resolver.ResolveWorkAsync(original, cookie, token);
         if (work == null || work.AwemeId != original.AwemeId)
             throw new InvalidOperationException("未找到可访问的原作品（可能已下架、移出来源列表或无权限），未替换，原版本已保留。");
+        if (!string.IsNullOrWhiteSpace(original.AuthorId) && !string.IsNullOrWhiteSpace(cookie.MyUserId))
+        {
+            var followed = await _db.Queryable<DouyinFollowed>().FirstAsync(x => x.UperId == original.AuthorId && x.mySelfId == cookie.MyUserId);
+            if (followed?.DownloadOriginalQuality == true) config.VideoQuality = 0;
+        }
         // Validate the whole source before making any media request or touching storage.
-        var sources = WorkReplacementMediaService.BuildSources(work);
+        var sources = WorkReplacementMediaService.BuildSources(work, config);
         if (original.IsMergeVideo == 0 && !original.OnlyImgOrOnlyMp3 && sources.All(x => x.IsImage))
             throw new InvalidOperationException("线上仅返回静态图片，不能覆盖现有视频或 Live，原版本已保留。");
         var directory = Path.Combine(Path.GetTempPath(), "dysync-replacement", job.Id);
@@ -156,6 +162,7 @@ public class WorkReplacementService
                     && x.FileHash == original.FileHash && x.SyncTime == original.SyncTime && x.StorageType == original.StorageType)
                 .ExecuteCommandAsync();
             if (count != 1) throw new InvalidOperationException("原作品在提交期间发生变化，未覆盖。");
+            if (_statistics != null) await _statistics.ApplyChangesAsync(new[] { original }, new[] { replacement });
             job.Status = 1;
             job.ErrorMessage = null;
             job.DownTime = job.UpdateTime = DateTime.UtcNow;

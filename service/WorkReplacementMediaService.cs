@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using dy.net.utils;
 using System.Globalization;
 using System.Text.Json;
 using dy.net.model.dto;
@@ -13,19 +14,13 @@ public class WorkReplacementMediaService
     private readonly DouyinHttpClientService _http;
     public WorkReplacementMediaService(DouyinHttpClientService http) => _http = http;
 
-    public static List<string> VideoCandidates(Video video)
-    {
-        var rates = video?.BitRate ?? new List<VideoBitRate>();
-        return rates.Where(x => x != null).OrderBy(x => x.IsH265).ThenByDescending(x => x.BitRateValue)
-            .SelectMany(x => x.PlayAddr?.UrlList ?? new List<string>())
-            .Concat(video?.PlayAddr?.UrlList ?? new List<string>())
-            .Where(IsHttpUrl).Distinct(StringComparer.Ordinal).Take(12).ToList();
-    }
+    public static List<string> VideoCandidates(Video video, AppConfig config = null)
+        => DouyinVideoQuality.Candidates(video, config);
 
     private static bool IsHttpUrl(string value) => Uri.TryCreate(value, UriKind.Absolute, out var uri)
         && (uri.Scheme == "https" || uri.Scheme == "http");
 
-    public static List<ReplacementMediaSource> BuildSources(Aweme work)
+    public static List<ReplacementMediaSource> BuildSources(Aweme work, AppConfig config = null)
     {
         if (work == null || string.IsNullOrWhiteSpace(work.AwemeId))
             throw new InvalidOperationException("原作品内容为空，未替换，原版本已保留。");
@@ -36,7 +31,7 @@ public class WorkReplacementMediaService
             {
                 if (image == null) throw new InvalidOperationException("原作品包含空媒体片段，原版本已保留。");
                 var dynamic = image.DynamicVideo != null;
-                var urls = dynamic ? VideoCandidates(image.DynamicVideo)
+                var urls = dynamic ? VideoCandidates(image.DynamicVideo, config)
                     : (image.UrlList ?? new List<string>()).Where(IsHttpUrl).Distinct().Take(12).ToList();
                 if (urls.Count == 0)
                     throw new InvalidOperationException("原作品存在无法获取的媒体片段，不能以静态图片或部分作品替换。");
@@ -46,7 +41,7 @@ public class WorkReplacementMediaService
         }
         else
         {
-            var urls = VideoCandidates(work.Video);
+            var urls = VideoCandidates(work.Video, config);
             if (urls.Count == 0) throw new InvalidOperationException("原作品没有可用媒体，未替换，原版本已保留。");
             result.Add(new ReplacementMediaSource { Urls = urls });
         }
@@ -56,7 +51,7 @@ public class WorkReplacementMediaService
     public virtual async Task<PreparedWorkReplacement> PrepareAsync(Aweme work, DouyinCookie cookie,
         AppConfig config, string directory, CancellationToken cancellationToken)
     {
-        var sources = BuildSources(work);
+        var sources = BuildSources(work, config);
         Directory.CreateDirectory(directory);
         var artifacts = new List<string>();
         var segments = new List<string>();

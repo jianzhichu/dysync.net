@@ -1,0 +1,94 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-test:
+    name: build-and-test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup .NET SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            6.0.x
+            8.0.x
+
+      - name: Install media tools
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+
+      - name: Restore
+        run: dotnet restore
+
+      - name: Build
+        run: dotnet build --no-restore
+
+      - name: Test
+        run: dotnet test --no-build --collect:"XPlat Code Coverage"
+
+  frontend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Install dependencies
+        working-directory: app
+        run: npx --yes pnpm@10.15.0 install --frozen-lockfile
+      - name: Build and mobile contracts
+        working-directory: app
+        run: |
+          npm run build
+          node --test tests/mobile-contract.test.mjs
+
+  database-migration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: migration-tests-only
+          MYSQL_DATABASE: dysync_migrate
+        ports: ['3306:3306']
+        options: >-
+          --health-cmd="mysqladmin ping -pmigration-tests-only"
+          --health-interval=10s --health-timeout=5s --health-retries=12
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_PASSWORD: migration-tests-only
+          POSTGRES_DB: dysync_migrate
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd="pg_isready -U postgres"
+          --health-interval=10s --health-timeout=5s --health-retries=12
+    env:
+      DYSYNC_TEST_MYSQL: 'Server=127.0.0.1;Port=3306;Database=dysync_migrate;User ID=root;Password=migration-tests-only;SslMode=none;AllowPublicKeyRetrieval=True'
+      DYSYNC_TEST_POSTGRES: 'Host=127.0.0.1;Port=5432;Database=dysync_migrate;Username=postgres;Password=migration-tests-only'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            6.0.x
+            8.0.x
+      - name: Verify all business tables round-trip across providers
+        run: dotnet test tests/dy.net.Tests/dy.net.Tests.csproj --filter FullyQualifiedName~DatabaseMigrationCompatibilityTests

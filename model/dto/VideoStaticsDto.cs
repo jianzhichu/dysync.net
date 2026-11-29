@@ -14,6 +14,12 @@
 
     }
 
+    public class AuthorVideoTagDto
+    {
+        public string Name { get; set; }
+        public long Count { get; set; }
+    }
+
 
 
     public class VideoStaticsDto

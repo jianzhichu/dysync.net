@@ -28,6 +28,9 @@ import { Response } from '@/types';
 //   view?: string;
 // }
 
+export const VERSION_CACHE_UPDATED_EVENT =
+  'dysync:version-cache-updated';
+
 export const useApiStore = defineStore('coreapi', () => {
 
 
@@ -37,6 +40,11 @@ export const useApiStore = defineStore('coreapi', () => {
     }).finally(() => {
 
     });
+  }
+
+  // 获取 Docker Compose 挂载的扩展存储根目录。
+  async function apiGetDockerStorageExpansionRoots() {
+    return http.request<any, Response<string[]>>('/api/config/storage/expansion-roots', 'get');
   }
 
   // //获取配置
@@ -211,13 +219,31 @@ export const useApiStore = defineStore('coreapi', () => {
     return http.request<any, Response<any>>('/api/video/exclusions/unexclude', 'post_json', { ids, createDownloadTask });
   }
   //后台日志
-  async function apiGetLogs(param: string) {
-    return http.request<any, Response<any>>('/api/logs/GetLog/' + param, 'get').then(r => {
-      // console.log(r)
-      return r.data;
-    }).finally(() => {
+  // 后台日志
+  async function apiGetLogs(param: string): Promise<string> {
+    const safePath = param
+      .split('/')
+      .map((part) => encodeURIComponent(part))
+      .join('/');
 
-    });
+    return http
+      .request<string, Response<string>>(
+        '/api/logs/GetLog/' + safePath,
+        'get',
+        {
+          // 避免旧版本后端、代理服务器或浏览器继续复用304缓存。
+          _ts: Date.now(),
+        }
+      )
+      .then((response) => {
+        // 兼容上一版后端误把字符串日志放入 message 的情况。
+        const content = response.data ??
+          (response.message && response.message !== '操作成功'
+            ? response.message
+            : '');
+
+        return String(content);
+      });
   }
   //用户信息-头像
   async function apiUserInfo() {
@@ -251,6 +277,20 @@ export const useApiStore = defineStore('coreapi', () => {
 
     });
   }
+  // 视频作者统计分页
+  async function VideoAuthorStatics(pageIndex: number, pageSize: number) {
+    return http.request<any, Response<any>>(
+      `/api/video/statics/authors?pageIndex=${pageIndex}&pageSize=${pageSize}`,
+      'get'
+    );
+  }
+  async function VideoAuthorOptions(keyword: string, take = 10) {
+    const params = new URLSearchParams({ keyword, take: String(take) });
+    return http.request<any, Response<any>>(
+      `/api/video/statics/authors/search?${params.toString()}`,
+      'get',
+    );
+  }
   //视频曲线
   async function VideoChart(day: number) {
     return http.request<any, Response<any>>(`/api/video/chart/${day}`, 'get').then(r => {
@@ -267,6 +307,57 @@ export const useApiStore = defineStore('coreapi', () => {
     }).finally(() => {
 
     });
+  }
+  async function AuthorVideoPageList(
+    pageIndex: number,
+    pageSize: number,
+    authorId: string,
+    authorName: string,
+    title = '',
+    tag1 = '',
+  ) {
+    const params = new URLSearchParams({
+      pageIndex: String(pageIndex),
+      pageSize: String(pageSize),
+    });
+    if (authorId) params.set('authorId', authorId);
+    if (authorName) params.set('authorName', authorName);
+    if (title) params.set('title', title);
+    if (tag1) params.set('tag1', tag1);
+    return http.request<any, Response<any>>(
+      `/api/video/author-videos?${params.toString()}`,
+      'get',
+    );
+  }
+  async function AuthorVideoTags(authorId: string, authorName: string) {
+    const params = new URLSearchParams();
+    if (authorId) params.set('authorId', authorId);
+    if (authorName) params.set('authorName', authorName);
+    return http.request<any, Response<any>>(
+      `/api/video/author-video-tags?${params.toString()}`,
+      'get',
+    );
+  }
+  async function AuthorVideoProfile(authorId: string, authorName: string) {
+    const params = new URLSearchParams();
+    if (authorId) params.set('authorId', authorId);
+    if (authorName) params.set('authorName', authorName);
+    return http.request<any, Response<any>>(
+      `/api/video/author-profile?${params.toString()}`,
+      'get',
+    );
+  }
+  // 「我的抖音」：本地可播放视频的信息流
+  async function FeedList(params: Record<string, any>) {
+    return http.request<any, Response<any>>('/api/video/feed', 'get', params);
+  }
+  // 「我的抖音」：账号列表和各分类数量，传 authorId 时只统计该博主
+  async function FeedSummary(cookieId?: string, authorId?: string) {
+    return http.request<any, Response<any>>('/api/video/feed/summary', 'get', { cookieId, authorId });
+  }
+  // 「我的抖音」：博主列表
+  async function FeedAuthors(params: Record<string, any>) {
+    return http.request<any, Response<any>>('/api/video/feed/authors', 'get', params);
   }
   //cookies
   async function CookiePageList(param: object) {
@@ -308,6 +399,56 @@ export const useApiStore = defineStore('coreapi', () => {
     });
   }
 
+  async function GetDatabaseStatus() {
+    return http.request<any, Response<any>>('/api/config/database/status', 'get');
+  }
+
+  async function MigrateDatabase(param: object) {
+    return http.request<any, Response<any>>('/api/config/database/migrate', 'post_json', param);
+  }
+
+  async function GetDatabaseMigrationStatus() {
+    return http.request<any, Response<any>>('/api/config/database/migration/status', 'get');
+  }
+
+  async function SelectSqliteDatabase() {
+    return http.request<any, Response<any>>('/api/config/database/select-sqlite', 'post_json', {});
+  }
+
+
+  // 扫码登录。轮询类请求不显示顶部进度条。
+  const QR_SILENT = { silent: true } as any;
+
+  async function QrLoginStart() {
+    return http.request<any, Response<any>>('/api/config/qr/start', 'post_json', {});
+  }
+
+  async function QrLoginStatus(id: string, qrVersion: number) {
+    return http.request<any, Response<any>>('/api/config/qr/status', 'get', { id, v: qrVersion }, QR_SILENT);
+  }
+
+  async function QrLoginScreenshot(id: string) {
+    return http.request<any, Response<any>>('/api/config/qr/screenshot', 'get', { id }, QR_SILENT);
+  }
+
+  // 把浏览器画面上的点击、拖动、输入转发给后端的扫码浏览器
+  async function QrLoginAction(id: string, action: object) {
+    return http.request<any, Response<any>>(
+      '/api/config/qr/action?id=' + encodeURIComponent(id),
+      'post_json',
+      action,
+      QR_SILENT
+    );
+  }
+
+  async function QrLoginCancel(id: string) {
+    return http.request<any, Response<any>>(
+      '/api/config/qr/cancel?id=' + encodeURIComponent(id),
+      'post_json',
+      {},
+      QR_SILENT
+    );
+  }
 
   async function deleteCookie(id: string) {
     return http.request<any, Response<any>>('/api/config/delete?id=' + id, 'get').then(r => {
@@ -401,21 +542,230 @@ export const useApiStore = defineStore('coreapi', () => {
     });
   }
 
-  //检查版本
-  async function getVer() {
-    return http.request<any, Response<any>>('/api/config/mytag', 'get').then(r => {
-      return r;
-    }).finally(() => {
+  // 版本信息只允许两种情况访问后台：
+  // 1. 登录成功后强制刷新一次；
+  // 2. 用户手动点击“获取版本”时强制刷新。
+  // 普通组件挂载和 F5 刷新只能读取 localStorage 缓存。
+  const GET_VER_CACHE_KEY = 'coreapi:getVer:v2';
+  const CHECK_TAG_CACHE_KEY = 'coreapi:checkTag:v2';
 
-    });
+  let getVerPending: Promise<Response<any>> | null = null;
+  let checkTagPending: Promise<Response<any>> | null = null;
+
+  type VersionCacheType = 'getVer' | 'checkTag';
+
+  type VersionRefreshResult = {
+    getVer: Response<any> | null;
+    checkTag: Response<any> | null;
+    errors: unknown[];
+  };
+
+  function createEmptyVersionResponse(
+    message = '暂无版本缓存'
+  ): Response<any> {
+    return {
+      code: 0,
+      message,
+      data: null,
+    };
   }
-  //检查版本
-  async function CheckTag() {
-    return http.request<any, Response<any>>('/api/config/checktag', 'get').then(r => {
-      return r;
-    }).finally(() => {
 
-    });
+  function readVersionCache(
+    cacheKey: string
+  ): Response<any> | null {
+    try {
+      const cacheText = localStorage.getItem(cacheKey);
+      if (!cacheText) {
+        return null;
+      }
+
+      const cache = JSON.parse(cacheText) as {
+        value?: Response<any>;
+      };
+
+      if (!cache?.value) {
+        localStorage.removeItem(cacheKey);
+        return null;
+      }
+
+      return cache.value;
+    } catch (error) {
+      try {
+        localStorage.removeItem(cacheKey);
+      } catch {
+        // 浏览器禁用 localStorage 时忽略清理异常。
+      }
+
+      console.warn('读取版本缓存失败：', error);
+      return null;
+    }
+  }
+
+  function notifyVersionCacheUpdated(
+    type: VersionCacheType
+  ) {
+    if (typeof window === 'undefined') {
+      return;
+    }
+
+    window.dispatchEvent(
+      new CustomEvent(VERSION_CACHE_UPDATED_EVENT, {
+        detail: { type },
+      })
+    );
+  }
+
+  function writeVersionCache(
+    cacheKey: string,
+    value: Response<any>,
+    type: VersionCacheType
+  ) {
+    try {
+      localStorage.setItem(
+        cacheKey,
+        JSON.stringify({
+          updatedAt: Date.now(),
+          value,
+        })
+      );
+
+      notifyVersionCacheUpdated(type);
+    } catch (error) {
+      console.warn('保存版本缓存失败：', error);
+    }
+  }
+
+  function getCachedVer(): Response<any> | null {
+    return readVersionCache(GET_VER_CACHE_KEY);
+  }
+
+  function getCachedCheckTag(): Response<any> | null {
+    return readVersionCache(CHECK_TAG_CACHE_KEY);
+  }
+
+  function clearVersionCaches() {
+    try {
+      localStorage.removeItem(GET_VER_CACHE_KEY);
+      localStorage.removeItem(CHECK_TAG_CACHE_KEY);
+
+      // 清理旧版本曾经使用过的缓存键。
+      localStorage.removeItem('coreapi:getVer');
+      localStorage.removeItem('dysync_version_cache');
+    } catch (error) {
+      console.warn('清理版本缓存失败：', error);
+    }
+  }
+
+  // 获取当前部署版本（/api/config/mytag）。
+  // forceRefresh=false 时绝不访问后台，只返回缓存。
+  async function getVer(
+    forceRefresh = false
+  ): Promise<Response<any>> {
+    if (!forceRefresh) {
+      return (
+        getCachedVer() ??
+        createEmptyVersionResponse('暂无当前版本缓存')
+      );
+    }
+
+    if (getVerPending) {
+      return getVerPending;
+    }
+
+    getVerPending = http
+      .request<any, Response<any>>(
+        '/api/config/mytag',
+        'get'
+      )
+      .then((response) => {
+        if (response.code === 0) {
+          writeVersionCache(
+            GET_VER_CACHE_KEY,
+            response,
+            'getVer'
+          );
+        }
+
+        return response;
+      })
+      .finally(() => {
+        getVerPending = null;
+      });
+
+    return getVerPending;
+  }
+
+  // 获取版本列表（/api/config/checktag）。
+  // forceRefresh=false 时绝不访问后台，只返回缓存。
+  async function CheckTag(
+    forceRefresh = false
+  ): Promise<Response<any>> {
+    if (!forceRefresh) {
+      return (
+        getCachedCheckTag() ??
+        createEmptyVersionResponse('暂无版本列表缓存')
+      );
+    }
+
+    if (checkTagPending) {
+      return checkTagPending;
+    }
+
+    checkTagPending = http
+      .request<any, Response<any>>(
+        '/api/config/checktag',
+        'get'
+      )
+      .then((response) => {
+        if (response.code === 0) {
+          writeVersionCache(
+            CHECK_TAG_CACHE_KEY,
+            response,
+            'checkTag'
+          );
+        }
+
+        return response;
+      })
+      .finally(() => {
+        checkTagPending = null;
+      });
+
+    return checkTagPending;
+  }
+
+  // 同时刷新两个版本接口。
+  // 登录成功和手动“获取版本”都调用这个方法。
+  async function refreshVersionInfo(
+    forceRefresh = true
+  ): Promise<VersionRefreshResult> {
+    const [getVerResult, checkTagResult] =
+      await Promise.allSettled([
+        getVer(forceRefresh),
+        CheckTag(forceRefresh),
+      ]);
+
+    const errors: unknown[] = [];
+
+    if (getVerResult.status === 'rejected') {
+      errors.push(getVerResult.reason);
+    }
+
+    if (checkTagResult.status === 'rejected') {
+      errors.push(checkTagResult.reason);
+    }
+
+    return {
+      getVer:
+        getVerResult.status === 'fulfilled'
+          ? getVerResult.value
+          : getCachedVer(),
+      checkTag:
+        checkTagResult.status === 'fulfilled'
+          ? checkTagResult.value
+          : getCachedCheckTag(),
+      errors,
+    };
   }
 
   async function mp3List() {
@@ -434,6 +784,10 @@ export const useApiStore = defineStore('coreapi', () => {
     }).finally(() => {
 
     });
+  }
+
+  async function FastResetCookie(param: { id: string; cookie: string }) {
+    return http.request<any, Response<any>>('/api/config/FastResetCookie', 'post_json', param);
   }
 
   //添加非关注的博主
@@ -592,14 +946,23 @@ export const useApiStore = defineStore('coreapi', () => {
     BatchSaveCate,
     CatePageList,
     getVer,
+    getCachedVer,
+    getCachedCheckTag,
+    refreshVersionInfo,
+    clearVersionCaches,
     mp3List,
     BathRealDelete,
     DeleteByAuthor,
     Renfo,
     // apiUploadAudio,
     AppisInit,
+    GetDatabaseStatus,
+    MigrateDatabase,
+    GetDatabaseMigrationStatus,
+    SelectSqliteDatabase,
     DeskInitAsync,
     SwitchCookieStatus,
+    FastResetCookie,
     TopVideo,
     LogDetail,
     MobileLogs,
@@ -610,16 +973,30 @@ export const useApiStore = defineStore('coreapi', () => {
     AddFollow,
     ResolveFollowByDouyinNo,
     CheckTag,
+    QrLoginStart,
+    QrLoginStatus,
+    QrLoginScreenshot,
+    QrLoginAction,
+    QrLoginCancel,
     deleteCookie,
     UpdateConfig,
     apiGetConfig,
+    apiGetDockerStorageExpansionRoots,
     apiUpdateConfig,
     apiGetLogs,
     apiUserInfo,
     apiChangePwd,
     StartJobNow,
     VideoStatics,
+    VideoAuthorStatics,
+    VideoAuthorOptions,
     VideoPageList,
+    AuthorVideoPageList,
+    AuthorVideoTags,
+    AuthorVideoProfile,
+    FeedList,
+    FeedSummary,
+    FeedAuthors,
     CookiePageList,
     CookieList,
     FollowList,

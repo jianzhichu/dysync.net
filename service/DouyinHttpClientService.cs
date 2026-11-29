@@ -1,4 +1,4 @@
-﻿using dy.net.model.dto;
+using dy.net.model.dto;
 using dy.net.model.entity;
 using dy.net.model.response;
 using dy.net.utils;
@@ -12,6 +12,7 @@ using System.Net.Http;
 using System.Threading;
 using System.Threading.Tasks;
 using dy.net.storage;
+using System.Net.Sockets;
 
 namespace dy.net.service
 {
@@ -123,9 +124,7 @@ namespace dy.net.service
                 var requestUrl = "/aweme/v1/web/aweme/listcollection";
                 var refererValue = "https://www.douyin.com";
 
-                var requestParameters = DouyinRequestParamManager.DouyinCollectParams;
-                requestParameters["cursor"] = cursor;
-                requestParameters["count"] = count;
+                var requestParameters = DouyinRequestParamManager.CreateCollectParams(cursor, count);
 
                 using var response = await GetHttpResponseMessage(HttpMethod.Post, requestUrl, requestParameters, refererValue, cookie);
                 if (response.IsSuccessStatusCode)
@@ -165,9 +164,7 @@ namespace dy.net.service
                 var requestUrl = "/aweme/v1/web/collects/list";
                 var refererValue = "https://www.douyin.com/user/self?from_tab_name=main&showSubTab=favorite_folder&showTab=favorite_collection";
 
-                var requestParameters = DouyinRequestParamManager.DouyinCollectListParams;
-                requestParameters["count"] = "10";
-                requestParameters["cursor"] = cursor;
+                var requestParameters = DouyinRequestParamManager.CreateCollectListParams(cursor, "10");
 
                 using var response = await GetHttpResponseMessage(HttpMethod.Get, requestUrl, requestParameters, refererValue, cookie);
                 if (response.IsSuccessStatusCode)
@@ -209,10 +206,8 @@ namespace dy.net.service
                 var requestUrl = "/aweme/v1/web/collects/video/list";
                 var refererValue = "https://www.douyin.com/user/self?from_tab_name=main&showSubTab=favorite_folder&showTab=favorite_collection";
 
-                var requestParameters = DouyinRequestParamManager.DouyinFolderCollectParams;
-                requestParameters["cursor"] = cursor;
-                requestParameters["count"] = "15";
-                requestParameters["collects_id"] = collectsId;
+                var requestParameters = DouyinRequestParamManager.CreateFolderCollectParams(
+                    collectsId, cursor, "15");
 
                 using var response = await GetHttpResponseMessage(HttpMethod.Get, requestUrl, requestParameters, refererValue, cookie);
                 if (response.IsSuccessStatusCode)
@@ -253,9 +248,7 @@ namespace dy.net.service
                 var requestUrl = "/aweme/v1/web/mix/listcollection";
                 var refererValue = "https://www.douyin.com/user/self?";
 
-                var requestParameters = DouyinRequestParamManager.DouyinMixListParams;
-                requestParameters["count"] = "10";
-                requestParameters["cursor"] = cursor;
+                var requestParameters = DouyinRequestParamManager.CreateMixListParams(cursor, "10");
 
                 using var response = await GetHttpResponseMessage(HttpMethod.Get, requestUrl, requestParameters, refererValue, cookie);
                 if (response.IsSuccessStatusCode)
@@ -297,10 +290,8 @@ namespace dy.net.service
                 var requestUrl = "/aweme/v1/web/mix/aweme";
                 var refererValue = "https://www.douyin.com/user/self?";
 
-                var requestParameters = DouyinRequestParamManager.DouyinMixVideoParams;
-                requestParameters["cursor"] = cursor;
-                requestParameters["count"] = "15";
-                requestParameters["mix_id"] = mixId;
+                var requestParameters = DouyinRequestParamManager.CreateMixVideoParams(
+                    mixId, cursor, "15");
 
                 using var response = await GetHttpResponseMessage(HttpMethod.Get, requestUrl, requestParameters, refererValue, cookie);
                 if (response.IsSuccessStatusCode)
@@ -341,9 +332,7 @@ namespace dy.net.service
                 var requestUrl = "/aweme/v1/web/series/collections";
                 var refererValue = "https://www.douyin.com/user/self?";
 
-                var requestParameters = DouyinRequestParamManager.DouyinSeriesListParams;
-                requestParameters["count"] = "15";
-                requestParameters["cursor"] = cursor;
+                var requestParameters = DouyinRequestParamManager.CreateSeriesListParams(cursor, "15");
 
                 using var response = await GetHttpResponseMessage(HttpMethod.Get, requestUrl, requestParameters, refererValue, cookie);
                 if (response.IsSuccessStatusCode)
@@ -385,10 +374,8 @@ namespace dy.net.service
                 var requestUrl = "/aweme/v1/web/series/aweme";
                 var refererValue = "https://www.douyin.com/user/self?";
 
-                var requestParameters = DouyinRequestParamManager.DouyinSeriesVideosParams;
-                requestParameters["cursor"] = cursor;
-                requestParameters["count"] = count;
-                requestParameters["series_id"] = seriesId;
+                var requestParameters = DouyinRequestParamManager.CreateSeriesVideoParams(
+                    seriesId, cursor, count);
 
                 using var response = await GetHttpResponseMessage(HttpMethod.Get, requestUrl, requestParameters, refererValue, cookie);
                 if (response.IsSuccessStatusCode)
@@ -432,10 +419,8 @@ namespace dy.net.service
                 var requestUrl = "/aweme/v1/web/aweme/favorite";
                 var refererValue = "https://www.douyin.com/user/self?showTab=like";
 
-                var requestParameters = DouyinRequestParamManager.DouyinFavoriteParams;
-                requestParameters["max_cursor"] = cursor;
-                requestParameters["sec_user_id"] = secUserId;
-                requestParameters["count"] = count;
+                var requestParameters = DouyinRequestParamManager.CreateFavoriteParams(
+                    secUserId, cursor, count);
 
                 using var response = await GetHttpResponseMessage(HttpMethod.Get, requestUrl, requestParameters, refererValue, cookie);
                 if (response.IsSuccessStatusCode)
@@ -477,10 +462,8 @@ namespace dy.net.service
                 var requestUrl = "/aweme/v1/web/aweme/post";
                 var refererValue = "https://www.douyin.com/user/";
 
-                var requestParameters = DouyinRequestParamManager.DouyinUpderPostParams;
-                requestParameters["max_cursor"] = cursor;
-                requestParameters["sec_user_id"] = secUserId;
-                requestParameters["count"] = count;
+                var requestParameters = DouyinRequestParamManager.CreatePostParams(
+                    secUserId, cursor, count);
 
                 using var response = await GetHttpResponseMessage(HttpMethod.Get, requestUrl, requestParameters, refererValue, cookie);
                 if (response.IsSuccessStatusCode)
@@ -524,10 +507,8 @@ namespace dy.net.service
                 var requestUrl = "/aweme/v1/web/user/following/list";
                 var refererValue = "https://www.douyin.com/user/self?showTab=like";
 
-                var requestParameters = DouyinRequestParamManager.DouyinMyFollowParams;
-                requestParameters["sec_user_id"] = secUserId;
-                requestParameters["count"] = count;
-                requestParameters["offset"] = offset;
+                var requestParameters = DouyinRequestParamManager.CreateMyFollowParams(
+                    secUserId, offset, count);
 
                 using var response = await GetHttpResponseMessage(HttpMethod.Get, requestUrl, requestParameters, refererValue, cookie);
                 if (response.IsSuccessStatusCode)
@@ -968,6 +949,68 @@ namespace dy.net.service
             if (mediaType?.Contains("video/mp4", StringComparison.OrdinalIgnoreCase) == true)
                 return Path.ChangeExtension(savePath, ".mp4");
             return savePath;
+        }
+
+        private static bool IsRetryableException(Exception ex, CancellationToken cancellationToken)
+        {
+            if (ex is OperationCanceledException)
+                return !cancellationToken.IsCancellationRequested;
+
+            if (ex is HttpRequestException || ex is TimeoutException || ex is IOException)
+                return true;
+
+            if (ex is AggregateException aggregateException)
+                return aggregateException.InnerExceptions.Any(inner => IsRetryableException(inner, cancellationToken));
+
+            return ex.InnerException != null && IsRetryableException(ex.InnerException, cancellationToken);
+        }
+
+        private static void LogNetworkFailure(Exception ex, string url, int attempt, int maxAttempts, bool willRetry)
+        {
+            var host = Uri.TryCreate(url, UriKind.Absolute, out var uri)
+                ? $"{uri.Host}:{(uri.IsDefaultPort ? (uri.Scheme == Uri.UriSchemeHttps ? 443 : 80) : uri.Port)}"
+                : "未知主机";
+            var action = willRetry ? "稍后重试" : "不再重试";
+            var socketException = FindException<SocketException>(ex);
+            var socketDetail = socketException == null
+                ? "连接或请求超时"
+                : $"SocketError={socketException.SocketErrorCode}";
+
+            var message = $"下载网络连接异常：本机网络不通或目标主机不可达，目标={host}，{socketDetail}，尝试={attempt}/{maxAttempts}，{action}";
+            if (willRetry)
+                Log.Warning(ex, message);
+            else
+                Log.Error(ex, message);
+        }
+
+        private static bool IsNetworkFailure(Exception ex)
+        {
+            if (FindException<SocketException>(ex) != null)
+                return true;
+
+            var httpException = FindException<HttpRequestException>(ex);
+            if (httpException != null && httpException.StatusCode == null)
+                return true;
+
+            return ex is OperationCanceledException && FindException<TimeoutException>(ex) != null;
+        }
+
+        private static TException FindException<TException>(Exception ex) where TException : Exception
+        {
+            if (ex is TException match)
+                return match;
+
+            if (ex is AggregateException aggregateException)
+            {
+                foreach (var inner in aggregateException.InnerExceptions)
+                {
+                    var aggregateMatch = FindException<TException>(inner);
+                    if (aggregateMatch != null)
+                        return aggregateMatch;
+                }
+            }
+
+            return ex.InnerException == null ? null : FindException<TException>(ex.InnerException);
         }
 
         private static bool IsObviousNonMedia(string mediaType) =>

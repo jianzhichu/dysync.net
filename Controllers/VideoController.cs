@@ -1,4 +1,4 @@
-﻿using dy.net.model.dto;
+using dy.net.model.dto;
 using dy.net.model.entity;
 using dy.net.service;
 using dy.net.utils;
@@ -16,17 +16,20 @@ namespace dy.net.Controllers
         private readonly DouyinCommonService douyinCommonService;
         private readonly MediaStorageRouter _storageRouter;
 
-        public VideoController(DouyinVideoService dyCollectVideoService, DouyinCommonService douyinCommonService, MediaStorageRouter storageRouter)
+        private readonly DouyinFollowService douyinFollowService;
+
+        public VideoController(DouyinVideoService dyCollectVideoService, DouyinCommonService douyinCommonService, MediaStorageRouter storageRouter, DouyinFollowService douyinFollowService = null)
         {
             this.douyinVideoService = dyCollectVideoService;
             this.douyinCommonService = douyinCommonService;
             _storageRouter = storageRouter;
+            this.douyinFollowService = douyinFollowService;
         }
         /// <summary>
         /// 分页查询收藏视频
         /// </summary>
         /// <param name="dto"></param>
-        [Authorize]
+        //[Authorize]
         [HttpPost("paged")]
         public async Task<IActionResult> GetPagedAsync(DouyinVideoPageRequestDto dto)
         {
@@ -40,15 +43,241 @@ namespace dy.net.Controllers
             });
         }
 
+        /// <summary>分页获取指定作者的已同步视频，供作者海报墙使用。</summary>
+        [HttpGet("author-videos")]
+        public async Task<IActionResult> GetAuthorVideosPagedAsync(
+            [FromQuery] string authorId,
+            [FromQuery] string authorName,
+            [FromQuery] int pageIndex = 1,
+            [FromQuery] int pageSize = 30,
+            [FromQuery] string title = null,
+            [FromQuery] string tag1 = null)
+        {
+            var (list, totalCount) = await douyinVideoService.GetAuthorVideosPagedAsync(
+                authorId, authorName, pageIndex, pageSize, title, tag1);
+            return ApiResult.Success(new
+            {
+                data = list,
+                total = totalCount,
+                pageIndex = Math.Max(1, pageIndex),
+                pageSize = Math.Clamp(pageSize, 1, 100)
+            });
+        }
+
+        /// <summary>获取当前作者实际存在的一级分类及数量。</summary>
+        [HttpGet("author-video-tags")]
+        public async Task<IActionResult> GetAuthorVideoTagsAsync(
+            [FromQuery] string authorId,
+            [FromQuery] string authorName)
+        {
+            return ApiResult.Success(await douyinVideoService.GetAuthorVideoTagsAsync(authorId, authorName));
+        }
+
+        /// <summary>获取海报墙横幅显示的作者资料。</summary>
+        [HttpGet("author-profile")]
+        public async Task<IActionResult> GetAuthorProfileAsync(
+            [FromQuery] string authorId,
+            [FromQuery] string authorName)
+        {
+            var profile = await douyinFollowService.GetAuthorProfileAsync(authorId, authorName);
+            if (profile == null)
+            {
+                return ApiResult.Success(new
+                {
+                    name = authorName,
+                    icon = string.Empty,
+                    signature = string.Empty,
+                    enterprise = string.Empty,
+                    douyinNo = string.Empty
+                });
+            }
+
+            return ApiResult.Success(new
+            {
+                name = profile.UperName,
+                icon = profile.UperAvatar,
+                signature = profile.Signature,
+                enterprise = profile.Enterprise,
+                douyinNo = profile.DouyinNo
+            });
+        }
+
+        /// <summary>
+        /// 「我的抖音」信息流：分页返回本地可播放的视频
+        /// </summary>
+        [Authorize]
+        [HttpGet("feed")]
+        public async Task<IActionResult> GetFeedAsync([FromQuery] DouyinFeedRequestDto dto)
+        {
+            var (list, totalCount) = await douyinVideoService.GetFeedAsync(dto);
+            return ApiResult.Success(new
+            {
+                data = list,
+                total = totalCount,
+                pageIndex = dto.PageIndex,
+                pageSize = dto.PageSize
+            });
+        }
+
+        /// <summary>
+        /// 「我的抖音」页头部的账号列表和各分类数量
+        /// </summary>
+        [Authorize]
+        [HttpGet("feed/summary")]
+        public async Task<IActionResult> GetFeedSummaryAsync([FromQuery] string cookieId, [FromQuery] string authorId = null)
+        {
+            return ApiResult.Success(await douyinVideoService.GetFeedSummaryAsync(cookieId, authorId));
+        }
+
+        /// <summary>
+        /// 「我的抖音」博主列表：按博主汇总本地可播放的视频
+        /// </summary>
+        [Authorize]
+        [HttpGet("feed/authors")]
+        public async Task<IActionResult> GetFeedAuthorsAsync([FromQuery] DouyinFeedAuthorRequestDto dto)
+        {
+            var (list, totalCount) = await douyinVideoService.GetFeedAuthorsAsync(dto);
+            return ApiResult.Success(new
+            {
+                data = list,
+                total = totalCount,
+                pageIndex = dto.PageIndex,
+                pageSize = dto.PageSize
+            });
+        }
+
+        /// <summary>
+        /// 视频封面：优先用本地保存的封面文件，没有时跳转到抖音的封面地址。
+        /// 和播放接口一样允许匿名，因为 img 标签带不了登录头
+        /// </summary>
+        [AllowAnonymous]
+        [HttpGet("cover/{vid}")]
+        public async Task<IActionResult> GetCover([FromRoute] string vid)
+        {
+            var video = await douyinVideoService.GetById(vid);
+            if (video == null)
+                return NotFound();
+
+            return LocalImageOrRedirect(FindLocalCover(video), video.VideoCoverUrl);
+        }
+
+        /// <summary>
+        /// 作者头像：优先用本地保存的头像文件，没有时跳转到抖音的头像地址
+        /// </summary>
+        [AllowAnonymous]
+        [HttpGet("avatar/{vid}")]
+        public async Task<IActionResult> GetAvatar([FromRoute] string vid)
+        {
+            var video = await douyinVideoService.GetById(vid);
+            if (video == null)
+                return NotFound();
+
+            return LocalImageOrRedirect(
+                IsExistingImage(video.AuthorAvatar) ? video.AuthorAvatar : null,
+                video.AuthorAvatarUrl);
+        }
+
+        private IActionResult LocalImageOrRedirect(string localPath, string remoteUrl)
+        {
+            if (localPath != null)
+            {
+                Response.Headers["Cache-Control"] = "private, max-age=86400";
+                return PhysicalFile(Path.GetFullPath(localPath), GetImageContentType(localPath));
+            }
+
+            if (Uri.TryCreate(remoteUrl, UriKind.Absolute, out var uri)
+                && (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps))
+            {
+                return Redirect(remoteUrl);
+            }
+
+            return NotFound();
+        }
+
+        /// <summary>
+        /// 封面文件：数据库里记录的路径，或者视频旁边按命名规则保存的 poster 图
+        /// </summary>
+        private static string FindLocalCover(DouyinVideo video)
+        {
+            if (IsExistingImage(video.VideoCoverSavePath))
+                return video.VideoCoverSavePath;
+
+            if (string.IsNullOrWhiteSpace(video.VideoSavePath))
+                return null;
+
+            try
+            {
+                var directory = Path.GetDirectoryName(video.VideoSavePath);
+                if (string.IsNullOrEmpty(directory))
+                    return null;
+
+                var sibling = Path.Combine(directory, Path.GetFileNameWithoutExtension(video.VideoSavePath) + "-poster.jpg");
+                return IsExistingImage(sibling) ? sibling : null;
+            }
+            catch (ArgumentException)
+            {
+                return null;
+            }
+        }
+
+        private static bool IsExistingImage(string path)
+        {
+            if (string.IsNullOrWhiteSpace(path))
+                return false;
+
+            var extension = Path.GetExtension(path).ToLowerInvariant();
+            if (extension != ".jpg" && extension != ".jpeg" && extension != ".png" && extension != ".webp")
+                return false;
+
+            return System.IO.File.Exists(path);
+        }
+
+        private static string GetImageContentType(string path)
+        {
+            return Path.GetExtension(path).ToLowerInvariant() switch
+            {
+                ".png" => "image/png",
+                ".webp" => "image/webp",
+                _ => "image/jpeg"
+            };
+        }
+
         /// <summary>
         /// 查询统计数据
         /// </summary>
         /// <returns></returns>
-        [Authorize]
+        //[Authorize]
         [HttpGet("statics")]
         public async Task<IActionResult> GetStaticsAsync()
         {
             return ApiResult.Success(await douyinVideoService.GetStatics());
+        }
+
+        /// <summary>分页查询视频作者统计，按视频数量倒序。</summary>
+        [HttpGet("statics/authors")]
+        public async Task<IActionResult> GetAuthorStaticsAsync(
+            [FromQuery] int pageIndex = 1,
+            [FromQuery] int pageSize = 30)
+        {
+            var (list, totalCount) = await douyinVideoService.GetAuthorStaticsPagedAsync(
+                pageIndex, pageSize);
+            return ApiResult.Success(new
+            {
+                data = list,
+                total = totalCount,
+                pageIndex = Math.Max(1, pageIndex),
+                pageSize = Math.Clamp(pageSize, 10, 100)
+            });
+        }
+
+        /// <summary>按名称搜索作者，用于海报墙的作者切换器。</summary>
+        [HttpGet("statics/authors/search")]
+        public async Task<IActionResult> SearchAuthorOptionsAsync(
+            [FromQuery] string keyword,
+            [FromQuery] int take = 10)
+        {
+            var (list, totalCount) = await douyinVideoService.SearchAuthorOptionsAsync(keyword, take);
+            return ApiResult.Success(new { data = list, total = totalCount });
         }
 
         /// <summary>
@@ -465,7 +694,7 @@ namespace dy.net.Controllers
         //                try
         //                {
         //                    NfoFileGenerator.GenerateVideoNfoFile(video);
-        //                    Serilog.Log.Debug($"刮削视频（Path：{video.VideoSavePath}）生成NFO成功!");
+        //                    Serilog.Log.Information($"刮削视频（Path：{video.VideoSavePath}）生成NFO成功!");
         //                    await Task.Delay(50);
         //                }
         //                catch (Exception singleEx)

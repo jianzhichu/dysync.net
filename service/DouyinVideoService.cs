@@ -1,4 +1,4 @@
-﻿using ClockSnowFlake;
+using ClockSnowFlake;
 using dy.net.model.dto;
 using dy.net.model.entity;
 using dy.net.repository;
@@ -22,14 +22,22 @@ namespace dy.net.service
         private readonly MediaStorageRouter _storageRouter;
         private readonly VideoTaskService _videoTasks;
 
-        public DouyinVideoService(DouyinVideoRepository dyCollectVideoRepository, DouyinCookieRepository douyinCookieRepository, ISqlSugarClient sqlSugarClient, MediaStorageRouter storageRouter, VideoTaskService videoTasks)
+        private readonly DouyinVideoStatisticsService videoStatisticsService;
+        private static readonly SemaphoreSlim VideoMutationLock = new(1, 1);
+
+        public DouyinVideoService(DouyinVideoRepository dyCollectVideoRepository, DouyinCookieRepository douyinCookieRepository, ISqlSugarClient sqlSugarClient, MediaStorageRouter storageRouter, VideoTaskService videoTasks, DouyinVideoStatisticsService videoStatisticsService = null)
         {
             _dyCollectVideoRepository = dyCollectVideoRepository;
             this.douyinCookieRepository = douyinCookieRepository;
             this.sqlSugarClient = sqlSugarClient;
             _storageRouter = storageRouter;
             _videoTasks = videoTasks;
+            this.videoStatisticsService = videoStatisticsService;
         }
+
+        public DouyinVideoService(DouyinVideoRepository videos, DouyinCookieRepository cookies,
+            ISqlSugarClient db, DouyinVideoStatisticsService statistics)
+            : this(videos, cookies, db, new MediaStorageRouter(new LocalMediaStorage(), null, null), null, statistics) { }
 
         public async Task<StorageRecordInventory> GetStorageInventoryAsync(MediaStorageType currentStorageType)
         {
@@ -61,9 +69,24 @@ namespace dy.net.service
         }
 
 
+        private Task ApplyStatisticChangesAsync(IEnumerable<DouyinVideo> before, IEnumerable<DouyinVideo> after) =>
+            videoStatisticsService?.ApplyChangesAsync(before, after) ?? Task.CompletedTask;
+
         public async Task<bool> DeleteById(string Id)
         {
-            return await _dyCollectVideoRepository.DeleteByIdAsync(Id);
+            return await WithVideoMutationLockAsync(async () =>
+            {
+                var video = await _dyCollectVideoRepository.GetByIdAsync(Id);
+                if (video == null)
+                    return false;
+
+                return await _dyCollectVideoRepository.UseTranAsync(async () =>
+                {
+                    if (!await _dyCollectVideoRepository.DeleteByIdAsync(Id))
+                        throw new InvalidOperationException($"视频删除失败：{Id}");
+                    await ApplyStatisticChangesAsync(new[] { video }, Array.Empty<DouyinVideo>());
+                }, ex => Log.Error(ex, "删除视频及更新统计失败：VideoId={VideoId}", Id));
+            });
         }
 
         public async Task<bool> BatchInsertOrUpdate(List<DouyinVideo> videos)
@@ -72,40 +95,45 @@ namespace dy.net.service
             if (videos == null || !videos.Any())
                 return true;
 
-            // 1. 提取所有AwemeId（无需去重，用户保证无重复）
-            var allAwemeIds = videos.Select(v => v.AwemeId).ToList();
+            return await WithVideoMutationLockAsync(async () =>
+            {
+                // 1. 提取所有AwemeId（无需去重，用户保证无重复）
+                var allAwemeIds = videos.Select(v => v.AwemeId).ToList();
 
             // 2. 查询数据库中已存在的视频记录（用于后续更新）
-            var existingVideos = await _dyCollectVideoRepository
-                .Query(x => allAwemeIds.Contains(x.AwemeId))
-                .ToListAsync();
+                var existingVideos = await _dyCollectVideoRepository
+                    .Query(x => allAwemeIds.Contains(x.AwemeId))
+                    .ToListAsync();
+                var oldStatisticSnapshots = existingVideos.Select(CloneStatisticFields).ToList();
 
             // 3. 分拆数据集：不存在的（插入）、已存在的（更新）
-            var existingAwemeIdSet = existingVideos.Select(v => v.AwemeId).ToHashSet();
-            var videosToInsert = videos
-                .Where(v => !existingAwemeIdSet.Contains(v.AwemeId))
-                .ToList();
-            var videosToUpdate = videos
-                .Where(v => existingAwemeIdSet.Contains(v.AwemeId))
-                .ToList();
+                var existingAwemeIdSet = existingVideos.Select(v => v.AwemeId).ToHashSet();
+                var videosToInsert = videos
+                    .Where(v => !existingAwemeIdSet.Contains(v.AwemeId))
+                    .ToList();
+                var videosToUpdate = videos
+                    .Where(v => existingAwemeIdSet.Contains(v.AwemeId))
+                    .ToList();
 
             // 4. 事务包裹：确保插入/更新原子性
-            var transaction = await _dyCollectVideoRepository.UseTranAsync(async () =>
-           {
-               int insertedCount = 0;
-               int updatedCount = 0;
+                var transaction = await _dyCollectVideoRepository.UseTranAsync(async () =>
+                {
+                    int insertedCount = 0;
+                    int updatedCount = 0;
 
                // 5. 批量插入新记录
-               if (videosToInsert.Any())
-               {
-                   insertedCount = await _dyCollectVideoRepository.InsertRangeAsync(videosToInsert);
-               }
+                    if (videosToInsert.Any())
+                    {
+                        insertedCount = await _dyCollectVideoRepository.InsertRangeAsync(videosToInsert);
+                        if (insertedCount != videosToInsert.Count)
+                            throw new InvalidOperationException($"视频批量新增数量不一致：期望 {videosToInsert.Count}，实际 {insertedCount}");
+                    }
 
                // 6. 批量更新已存在记录（核心逻辑）
-               if (videosToUpdate.Any())
-               {
+                    if (videosToUpdate.Any())
+                    {
                    // 建立AwemeId与待更新数据的映射（O(1)匹配效率）
-                   var updateMap = videosToUpdate.ToDictionary(v => v.AwemeId);
+                        var updateMap = videosToUpdate.ToDictionary(v => v.AwemeId);
 
                    // 遍历已存在实体，赋值需要更新的字段
                    List<DouyinVideo> updates = new List<DouyinVideo>();
@@ -136,17 +164,15 @@ namespace dy.net.service
                    updatedCount = await _dyCollectVideoRepository.UpdateRangeAsync(existingVideos);
                }
 
-
-               //foreach (var item in videos.Where(x=>x.ViedoType==VideoTypeEnum.dy_collects||x.ViedoType == VideoTypeEnum.dy_favorite).GroupBy(x => x.AuthorId))
-               //{
-                   
-               //}
-
-           }, ex =>
-           {
-               Serilog.Log.Error(ex, "批量插入/更新抖音视频失败，AwemeIds：{AwemeIds}", string.Join(",", allAwemeIds));
-           });
-            return transaction;
+                    await ApplyStatisticChangesAsync(
+                        oldStatisticSnapshots,
+                        videosToInsert.Concat(existingVideos));
+                }, ex =>
+                {
+                    Serilog.Log.Error(ex, "批量插入/更新抖音视频失败，AwemeIds：{AwemeIds}", string.Join(",", allAwemeIds));
+                });
+                return transaction;
+            });
         }
 
         /// <summary>
@@ -312,76 +338,44 @@ namespace dy.net.service
 
         public async Task<bool> UpdateOne(DouyinVideo video)
         {
-            return await _dyCollectVideoRepository.UpdateAsync(video);
+            if (video == null)
+                return false;
+
+            return await WithVideoMutationLockAsync(async () =>
+            {
+                var oldVideo = await _dyCollectVideoRepository.GetByIdAsync(video.Id);
+                if (oldVideo == null)
+                    return false;
+
+                return await _dyCollectVideoRepository.UseTranAsync(async () =>
+                {
+                    // MySQL 对“值未变化”的 UPDATE 可能返回 0，不能据此判断事务失败。
+                    await _dyCollectVideoRepository.UpdateAsync(video);
+                    await ApplyStatisticChangesAsync(new[] { oldVideo }, new[] { video });
+                }, ex => Log.Error(ex, "更新视频及统计失败：VideoId={VideoId}", video.Id));
+            });
         }
 
         public async Task<VideoStaticsDto> GetStatics()
         {
+            return await videoStatisticsService.GetStaticsAsync();
+        }
 
-            List<DouyinVideo> list = await this._dyCollectVideoRepository.GetAllAsync();
-            if (!list.Any())
-                return new VideoStaticsDto();
-            var Categories = list.GroupBy(x => x.Tag1).Select(x => new VideoStaticsItemDto { Name = x.Key, Count = x.LongCount() }).OrderByDescending(p => p.Count).ToList();
-            Categories.Where(x => string.IsNullOrWhiteSpace(x.Name)).ToList().ForEach(x => x.Name = "其他");
-            var data = new VideoStaticsDto
-            {
-                AuthorCount = list.Select(x => x.AuthorId).Distinct().Count(),
-                CategoryCount = list.Select(x => x.Tag1).Distinct().Count(),
-                VideoCount = list.Count,
-                Categories = Categories,
-                FavoriteCount = list.Count(x => x.ViedoType == VideoTypeEnum.dy_favorite),
-                CollectCount = list.Count(x => x.ViedoType == VideoTypeEnum.dy_collects || x.ViedoType == VideoTypeEnum.dy_custom_collect),
-                FollowCount = list.Count(x => x.ViedoType == VideoTypeEnum.dy_follows),
-                GraphicVideoCount = list.Count(x => x.IsMergeVideo == 1),
-                MixCount = list.Count(x => x.ViedoType == VideoTypeEnum.dy_mix),
-                SeriesCount = list.Count(x => x.ViedoType == VideoTypeEnum.dy_series),
-                VideoSizeTotal = DouyinFileUtils.ConvertBytesToGb(list.Sum(x => x.FileSize)),
-                VideoFavoriteSize = DouyinFileUtils.ConvertBytesToGb(list.Where(x => x.ViedoType == VideoTypeEnum.dy_favorite).Sum(x => x.FileSize)),
-                VideoCollectSize = DouyinFileUtils.ConvertBytesToGb(list.Where(x => x.ViedoType == VideoTypeEnum.dy_collects || x.ViedoType == VideoTypeEnum.dy_custom_collect).Sum(x => x.FileSize)),
-                VideoFollowSize = DouyinFileUtils.ConvertBytesToGb(list.Where(x => x.ViedoType == VideoTypeEnum.dy_follows).Sum(x => x.FileSize)),
-                VideoMixSize = DouyinFileUtils.ConvertBytesToGb(list.Where(x => x.ViedoType == VideoTypeEnum.dy_mix).Sum(x => x.FileSize)),
-                VideoSeriesSize = DouyinFileUtils.ConvertBytesToGb(list.Where(x => x.ViedoType == VideoTypeEnum.dy_series).Sum(x => x.FileSize)),
-                GraphicVideoSize = DouyinFileUtils.ConvertBytesToGb(list.Where(x => x.IsMergeVideo == 1).Sum(x => x.FileSize)),
+        public async Task<(List<VideoStaticsItemDto> list, int totalCount)> GetAuthorStaticsPagedAsync(
+            int pageIndex,
+            int pageSize)
+        {
+            pageIndex = Math.Max(1, pageIndex);
+            pageSize = Math.Clamp(pageSize, 10, 100);
+            return await videoStatisticsService.GetAuthorsPagedAsync(pageIndex, pageSize);
+        }
 
-                //TotalDiskSize= ByteToGbConverter.GetHostTotalDiskSpaceGB(),
-            };
-            if (data.GraphicVideoSize == "0.00")
-            {
-                if (list.Where(x => x.IsMergeVideo == 1).Sum(x => x.FileSize) > 0)
-                {
-                    data.GraphicVideoSize = "<0.01";//避免显示0.00误导用户
-                }
-            }
-            if (data.VideoFavoriteSize == "0.00")
-            {
-                data.VideoFavoriteSize = "<0.01";//避免显示0.00误导用户
-            }
-
-            if (data.VideoCollectSize == "0.00")
-            {
-                data.VideoCollectSize = "<0.01";//避免显示0.00误导用户
-            }
-            if (data.VideoFollowSize == "0.00")
-            {
-                data.VideoFollowSize = "<0.01";//避免显示0.00误导用户
-            }
-            if (data.VideoMixSize == "0.00")
-            {
-                data.VideoMixSize = "<0.01";//避免显示0.00误导用户
-            }
-
-            if (data.VideoSeriesSize == "0.00")
-            {
-                data.VideoSeriesSize = "<0.01";//避免显示0.00误导用户
-            }
-            data.Authors = list.GroupBy(x => x.Author).Select(x => new VideoStaticsItemDto
-            {
-                Name = x.Key,
-                Count = x.LongCount(),
-                Icon = x.LastOrDefault()?.AuthorAvatarUrl,
-                UperId = x.LastOrDefault()?.AuthorId ?? x.LastOrDefault()?.DyUserId
-            }).OrderByDescending(d => d.Count).ToList();
-            return data;
+        public async Task<(List<VideoStaticsItemDto> list, int totalCount)> SearchAuthorOptionsAsync(
+            string keyword,
+            int take = 10)
+        {
+            take = Math.Clamp(take, 1, 10);
+            return await videoStatisticsService.GetAuthorsPagedAsync(1, take, keyword?.Trim());
         }
 
         /// <summary>
@@ -394,6 +388,21 @@ namespace dy.net.service
             return await _dyCollectVideoRepository.GetFirstAsync(x => x.AwemeId == awemeId);
         }
 
+        internal async Task<List<DouyinVideo>> GetByAwemeIds(IEnumerable<string> awemeIds)
+        {
+            var ids = awemeIds?
+                .Where(x => !string.IsNullOrWhiteSpace(x))
+                .Distinct()
+                .ToList() ?? new List<string>();
+
+            if (!ids.Any())
+            {
+                return new List<DouyinVideo>();
+            }
+
+            return await _dyCollectVideoRepository.GetListAsync(x => ids.Contains(x.AwemeId));
+        }
+
         /// <summary>
         /// 
         /// </summary>
@@ -404,9 +413,122 @@ namespace dy.net.service
             return await _dyCollectVideoRepository.GetPagedAsync(dto);
         }
 
+        public async Task<(List<DouyinVideo> list, int totalCount)> GetAuthorVideosPagedAsync(
+            string authorId,
+            string authorName,
+            int pageIndex,
+            int pageSize,
+            string title = null,
+            string tag1 = null)
+        {
+            pageIndex = Math.Max(1, pageIndex);
+            pageSize = Math.Clamp(pageSize, 1, 100);
+            return await _dyCollectVideoRepository.GetAuthorVideosPagedAsync(
+                authorId, authorName, pageIndex, pageSize, title, tag1);
+        }
+
+        public async Task<List<AuthorVideoTagDto>> GetAuthorVideoTagsAsync(string authorId, string authorName)
+        {
+            return await _dyCollectVideoRepository.GetAuthorVideoTagsAsync(authorId, authorName);
+        }
+
         public async Task<List<DouyinVideo>> GetAllAsync()
         {
             return await _dyCollectVideoRepository.GetAllAsync();
+        }
+
+        /// <summary>
+        /// 「我的抖音」信息流
+        /// </summary>
+        public async Task<(List<DouyinFeedItemDto> list, int totalCount)> GetFeedAsync(DouyinFeedRequestDto dto)
+        {
+            dto ??= new DouyinFeedRequestDto();
+            dto.PageIndex = Math.Max(1, dto.PageIndex);
+            dto.PageSize = Math.Clamp(dto.PageSize, 1, 60);
+            dto.Keyword = dto.Keyword?.Trim();
+
+            var (videos, totalCount) = await _dyCollectVideoRepository.GetFeedPagedAsync(dto);
+            var list = videos.Select(video =>
+            {
+                var type = DouyinFeedTypes.FromVideoType(video.ViedoType);
+                return new DouyinFeedItemDto
+                {
+                    Id = video.Id,
+                    Title = video.VideoTitle,
+                    Author = video.Author,
+                    AuthorId = video.AuthorId,
+                    Type = type,
+                    TypeName = DouyinFeedTypes.GetName(type),
+                    CreateTime = video.CreateTime,
+                    SyncTime = video.SyncTime,
+                    Resolution = video.Resolution,
+                    FileSize = video.FileSize,
+                    IsImagePost = video.IsMergeVideo == 1
+                };
+            }).ToList();
+            return (list, totalCount);
+        }
+
+        /// <summary>
+        /// 「我的抖音」页头部的账号列表和各分类数量
+        /// </summary>
+        public async Task<DouyinFeedSummaryDto> GetFeedSummaryAsync(string cookieId, string authorId = null)
+        {
+            var counts = await _dyCollectVideoRepository.GetFeedTypeCountsAsync(cookieId, authorId);
+            int Count(string type) => counts
+                .Where(x => DouyinFeedTypes.FromVideoType(x.Key) == type)
+                .Sum(x => x.Value);
+
+            var cookies = await douyinCookieRepository.GetAllAsync();
+            return new DouyinFeedSummaryDto
+            {
+                Accounts = cookies
+                    .Select(x => new DouyinFeedAccountDto { Id = x.Id, Name = x.UserName })
+                    .ToList(),
+                Total = counts.Values.Sum(),
+                Favorite = Count(DouyinFeedTypes.Favorite),
+                Collect = Count(DouyinFeedTypes.Collect),
+                Follow = Count(DouyinFeedTypes.Follow),
+                Mix = Count(DouyinFeedTypes.Mix),
+                Series = Count(DouyinFeedTypes.Series),
+                Authors = await _dyCollectVideoRepository.GetFeedAuthorCountAsync(cookieId)
+            };
+        }
+
+        /// <summary>
+        /// 「我的抖音」博主列表：每个博主本地有多少个可播放的视频
+        /// </summary>
+        public async Task<(List<DouyinFeedAuthorDto> list, int totalCount)> GetFeedAuthorsAsync(DouyinFeedAuthorRequestDto dto)
+        {
+            dto ??= new DouyinFeedAuthorRequestDto();
+            dto.PageIndex = Math.Max(1, dto.PageIndex);
+            dto.PageSize = Math.Clamp(dto.PageSize, 1, 60);
+
+            IEnumerable<DouyinFeedAuthorDto> authors = await _dyCollectVideoRepository.GetFeedAuthorsAsync(dto.CookieId);
+
+            var keyword = dto.Keyword?.Trim();
+            if (!string.IsNullOrEmpty(keyword))
+            {
+                authors = authors.Where(x =>
+                    x.Name != null && x.Name.Contains(keyword, StringComparison.OrdinalIgnoreCase));
+            }
+
+            switch ((dto.Order ?? string.Empty).ToLowerInvariant())
+            {
+                case "latest":
+                    authors = authors.OrderByDescending(x => x.LatestSyncTime).ThenBy(x => x.AuthorId, StringComparer.Ordinal);
+                    break;
+                case "name":
+                    authors = authors.OrderBy(x => x.Name ?? string.Empty, StringComparer.CurrentCulture).ThenBy(x => x.AuthorId, StringComparer.Ordinal);
+                    break;
+                default:
+                    authors = authors.OrderByDescending(x => x.Count).ThenBy(x => x.AuthorId, StringComparer.Ordinal);
+                    break;
+            }
+
+            var all = authors.ToList();
+            var page = all.Skip((dto.PageIndex - 1) * dto.PageSize).Take(dto.PageSize).ToList();
+            return (page, all.Count);
         }
 
         /// <summary>
@@ -461,7 +583,7 @@ namespace dy.net.service
             var videos = await _dyCollectVideoRepository.GetByIds(videoIds);
             if (videos == null || !videos.Any())
             {
-                Serilog.Log.Debug("未查询到有效视频记录：Ids={0}", string.Join(",", videoIds));
+                Serilog.Log.Information("未查询到有效视频记录：Ids={0}", string.Join(",", videoIds));
                 return false;
             }
 
@@ -642,7 +764,7 @@ namespace dy.net.service
                 Graphic = g.Count(x => string.IsNullOrEmpty(x.FileHash)),
                 Mix = g.Count(x => x.ViedoType == VideoTypeEnum.dy_mix),
                 Series = g.Count(x => x.ViedoType == VideoTypeEnum.dy_series),
-            })
+            }).OrderBy(x=>x.Date)
               .ToList();
             return resultData;
         }
@@ -657,19 +779,28 @@ namespace dy.net.service
             List<DeleteInvalidVideoDto> vList = new List<DeleteInvalidVideoDto>();
 
             List<string> douyinVideoIds = new List<string>();
+            List<DouyinVideo> videosToDelete = new List<DouyinVideo>();
             foreach (var v in videos)
             {
                 if (v.OnlyImgOrOnlyMp3 && string.IsNullOrWhiteSpace(v.VideoSavePath)) continue;
                 if (!await _storageRouter.Resolve(v.StorageType).ExistsAsync(v.VideoSavePath))
                 {
                     douyinVideoIds.Add(v.Id);
+                    videosToDelete.Add(v);
                     vList.Add(new DeleteInvalidVideoDto { AwId = v.AwemeId, Title = v.VideoTitle, Path = v.VideoSavePath });
                 }
             }
 
             if (douyinVideoIds.Any())
             {
-                await _dyCollectVideoRepository.DeleteByIdsAsync(douyinVideoIds);
+                await WithVideoMutationLockAsync(() =>
+                    _dyCollectVideoRepository.UseTranAsync(async () =>
+                    {
+                        var deletedCount = await _dyCollectVideoRepository.DeleteByIdsAsync(douyinVideoIds);
+                        if (deletedCount != videosToDelete.Count)
+                            throw new InvalidOperationException($"无效视频删除数量不一致：期望 {videosToDelete.Count}，实际 {deletedCount}");
+                        await ApplyStatisticChangesAsync(videosToDelete, Array.Empty<DouyinVideo>());
+                    }, ex => Log.Error(ex, "删除无效视频及更新统计失败，数量={Count}", videosToDelete.Count)));
             }
 
             return vList;
@@ -734,7 +865,8 @@ namespace dy.net.service
                     var result = await ReDownloadViedoAsync(new ReDownViedoDto { Ids = videos.Select(x => x.Id)?.ToList() }, true);
                     if (result)
                     {
-                        Serilog.Log.Debug($"批量永久删除博主{videos.FirstOrDefault()?.Author}，共{deletes}条记录");
+
+                        Serilog.Log.Information($"批量永久删除博主{videos.FirstOrDefault()?.Author}，共{deletes}条记录");
                         return true;
                     }
                     else
@@ -756,7 +888,8 @@ namespace dy.net.service
                         var result = await ReDownloadViedoAsync(new ReDownViedoDto { Ids = videos.Select(x => x.Id)?.ToList() }, true);
                         if (result)
                         {
-                            Serilog.Log.Debug($"批量永久删除博主{videos.FirstOrDefault()?.Author}，{deletes}条记录");
+
+                            Serilog.Log.Information($"批量永久删除博主{videos.FirstOrDefault()?.Author}，{deletes}条记录");
                         }
                         else
                         {
@@ -790,7 +923,7 @@ namespace dy.net.service
                 // 跳过空值（Tag1/Author为空）
                 if (string.IsNullOrEmpty(item.Tag1) || string.IsNullOrEmpty(item.Author))
                 {
-                    Log.Debug($"跳过：Tag1/Author为空，ItemId={item.Id}");
+                    Log.Information($"跳过：Tag1/Author为空，ItemId={item.Id}");
                     continue;
                 }
 
@@ -806,7 +939,7 @@ namespace dy.net.service
                     int tag1Index = Array.IndexOf(pathSegments, item.Tag1);
                     if (tag1Index == -1 || tag1Index + 1 >= pathSegments.Length - 1)
                     {
-                        Log.Debug($"跳过：无Tag1下一级文件夹，Path={oldVideoPath}，Tag1={item.Tag1}");
+                        Log.Information($"跳过：无Tag1下一级文件夹，Path={oldVideoPath}，Tag1={item.Tag1}");
                         continue;
                     }
 
@@ -835,7 +968,7 @@ namespace dy.net.service
                     string folderPairKey = $"{tag1NextLevelFolderFull}|{authorNextLevelFolderFull}";
                     if (processedFolderPairs.Contains(folderPairKey))
                     {
-                        Log.Debug($"跳过：下一级文件夹已处理，Key={folderPairKey}");
+                        Log.Information($"跳过：下一级文件夹已处理，Key={folderPairKey}");
                         continue;
                     }
 
@@ -848,7 +981,7 @@ namespace dy.net.service
                     string[] nextLevelFiles = Directory.GetFiles(tag1NextLevelFolderFull); // 非递归，只查该文件夹下的文件
                     if (nextLevelFiles.Length == 0)
                     {
-                        Log.Debug($"跳过：Tag1下一级文件夹无文件，Path={tag1NextLevelFolderFull}");
+                        Log.Information($"跳过：Tag1下一级文件夹无文件，Path={tag1NextLevelFolderFull}");
                         processedFolderPairs.Add(folderPairKey);
                         continue;
                     }
@@ -860,14 +993,14 @@ namespace dy.net.service
                     // 4.2 目标文件夹已存在则跳过（如需覆盖，可删除此行+添加Directory.Delete(authorNextLevelFolderFull, true)）
                     if (Directory.Exists(authorNextLevelFolderFull))
                     {
-                        Log.Debug($"跳过：目标下一级文件夹已存在，Path={authorNextLevelFolderFull}");
+                        Log.Information($"跳过：目标下一级文件夹已存在，Path={authorNextLevelFolderFull}");
                         processedFolderPairs.Add(folderPairKey);
                         continue;
                     }
 
                     // 4.3 移动整个下一级文件夹（保留名称和内部所有文件）
                     Directory.Move(tag1NextLevelFolderFull, authorNextLevelFolderFull);
-                    Log.Debug($"移动Tag1下一级文件夹成功：{tag1NextLevelFolderFull} → {authorNextLevelFolderFull}");
+                    Log.Information($"移动Tag1下一级文件夹成功：{tag1NextLevelFolderFull} → {authorNextLevelFolderFull}");
 
                     // 5. 关键新增：检查Tag1根目录是否为空，为空则删除
                     if (Directory.Exists(tag1RootFolderFull))
@@ -877,11 +1010,11 @@ namespace dy.net.service
                         if (isTag1RootEmpty)
                         {
                             Directory.Delete(tag1RootFolderFull, false); // false=仅删除空目录，避免误删
-                            Log.Debug($"删除空Tag1根目录：{tag1RootFolderFull}");
+                            Log.Information($"删除空Tag1根目录：{tag1RootFolderFull}");
                         }
                         else
                         {
-                            Log.Debug($"Tag1根目录非空，不删除：{tag1RootFolderFull}");
+                            Log.Information($"Tag1根目录非空，不删除：{tag1RootFolderFull}");
                         }
                     }
 
@@ -891,7 +1024,7 @@ namespace dy.net.service
                     // 6. 更新当前Item的视频路径（替换Tag1为Author，保留后续层级）
                     string newVideoPath = oldVideoPath.Replace(item.Tag1, item.Author);
                     item.VideoSavePath = newVideoPath;
-                    Log.Debug($"更新Item路径：{oldVideoPath} → {newVideoPath}");
+                    Log.Information($"更新Item路径：{oldVideoPath} → {newVideoPath}");
                 }
                 catch (IOException ex)
                 {
@@ -910,11 +1043,49 @@ namespace dy.net.service
             // 批量更新数据库
             if (list.Any())
             {
-                await BatchInsertOrUpdate(list);
-                Log.Debug($"批量更新数据库完成，共处理{list.Count}条数据");
+                var updated = await BatchInsertOrUpdate(list);
+                if (updated)
+                {
+                    Log.Information($"批量更新数据库完成，共处理{list.Count}条数据");
+                }
+                else
+                {
+                    // 事务已回滚：文件已移动而数据库路径未更新，会出现库/盘不一致，
+                    // 必须让失败对调用方可见（#33）
+                    Log.Error($"批量更新数据库失败（事务回滚），共{list.Count}条待更新；常见原因：视频增量统计未初始化");
+                    return false;
+                }
             }
 
             return true;
+        }
+
+        private static DouyinVideo CloneStatisticFields(DouyinVideo video)
+        {
+            return new DouyinVideo
+            {
+                Id = video.Id,
+                AuthorId = video.AuthorId,
+                Author = video.Author,
+                AuthorAvatarUrl = video.AuthorAvatarUrl,
+                Tag1 = video.Tag1,
+                ViedoType = video.ViedoType,
+                IsMergeVideo = video.IsMergeVideo,
+                FileSize = video.FileSize
+            };
+        }
+
+        private static async Task<T> WithVideoMutationLockAsync<T>(Func<Task<T>> action)
+        {
+            await VideoMutationLock.WaitAsync();
+            try
+            {
+                return await action();
+            }
+            finally
+            {
+                VideoMutationLock.Release();
+            }
         }
 
     }

@@ -223,7 +223,7 @@
         <h3 class="section-title">任务调度</h3>
 
         <a-form-item has-feedback label="同步周期" name="Cron" :wrapper-col="{ span: 20 }">
-          <a-input-number v-model:value="formState.Cron" placeholder="请输入数字" :min="15" />
+          <a-input v-model:value="formState.Cron" inputmode="numeric" placeholder="同步间隔，最小 15 分钟" />
           <div class="flex items-start mt-1 text-sm text-gray-500">
             <InfoCircleOutlined class="text-blue-400 mr-1 mt-0.5" />
             <span>同步任务执行间隔（分钟），最小15分钟，建议使用默认值</span>
@@ -231,7 +231,7 @@
         </a-form-item>
 
         <a-form-item has-feedback label="单次最多" name="BatchCount" :wrapper-col="{ span: 20 }">
-          <a-input-number v-model:value="formState.BatchCount" placeholder="请输入每次下载数量上限(最大40)" :min="10" :max="40" />
+          <a-input v-model:value="formState.BatchCount" inputmode="numeric" placeholder="每次下载数量上限，10–40" />
           <div class="flex items-start mt-1 text-sm text-gray-500">
             <InfoCircleOutlined class="text-blue-400 mr-1 mt-0.5" />
             <span>每次任务最多下载数量：10-40，拉取视频数据超出该值将会等待下次任务执行。</span>
@@ -245,6 +245,28 @@
             <span>开启后，仅同步最近的一页数据（仅对默认收藏夹和点赞视频有效），避免突然大量下载，导致风控</span>
           </div>
         </a-form-item>
+      </div>
+
+      <div class="form-section">
+        <h3 class="section-title">画质与日志</h3>
+                <a-form-item label="视频画质" name="VideoQuality">
+                  <a-radio-group v-model:value="formState.VideoQuality" button-style="solid" size="small">
+                    <a-radio-button :value="0">原画 (302直链/极清)</a-radio-button>
+                    <a-radio-button :value="1080">1080P 超清</a-radio-button>
+                    <a-radio-button :value="720">720P 高清</a-radio-button>
+                  </a-radio-group>
+                </a-form-item>
+                <a-form-item label="视频编码" name="VideoEncoder">
+                  <a-radio-group v-model:value="formState.VideoEncoder" button-style="solid" size="small">
+                    <a-radio-button :value="265">H265 (优先)</a-radio-button>
+                    <a-radio-button :value="264">H264 (兼容)</a-radio-button>
+                  </a-radio-group>
+                  <div class="flex items-start mt-1 text-sm text-gray-500">
+                    <InfoCircleOutlined class="text-blue-400 mr-1 mt-0.5" />
+                    <span v-if="formState.VideoEncoder === 265">优先下载 H.265；没有可用 H.265 码流时回退到 H.264。</span><span v-else>优先下载 H.264；没有可用 H.264 码流时回退到 H.265。</span>
+                  </div>
+                </a-form-item>
+        <a-form-item label="Debug 日志" name="DebugLogEnabled"><a-switch v-model:checked="formState.DebugLogEnabled" /></a-form-item>
       </div>
 
       <!-- 文件保存配置 -->
@@ -510,7 +532,6 @@ import type { Rule } from 'ant-design-vue/es/form';
 import type { FormInstance } from 'ant-design-vue';
 import { useApiStore } from '@/store';
 import { message, Modal } from 'ant-design-vue';
-import { Sortable } from 'sortablejs';
 import type { UploadProps } from 'ant-design-vue/es/upload/interface';
 import FailedMigrationRecordRemovalModal from '@/components/FailedMigrationRecordRemovalModal.vue';
 
@@ -898,6 +919,10 @@ const template_options = [
 // 状态定义
 const componentDisabled = ref(true);
 const downImgVideo = ref(true);
+const isDockerDeployment = ref(false);
+const dockerExpansionRoots = ref<string[]>([]);
+const selectedDockerExpansionRoots = ref<string[]>([]);
+const storageRootsLoading = ref(false);
 
 // 新增：悬浮菜单相关状态
 const floatMenuVisible = ref(false);
@@ -910,9 +935,9 @@ const downImageVideoHandler = () => {
 };
 // 表单数据结构（包含 FullFollowedTitleTemplate 字段）
 interface FormState {
-  Cron: number;
+  Cron: string;
   Id: string;
-  BatchCount: number;
+  BatchCount: string;
   DownImageVideo: boolean;
   //UperSaveTogether: boolean;
   UperUseViedoTitle: boolean;
@@ -929,15 +954,25 @@ interface FormState {
   MegDynamicVideo: boolean; // 补充原有缺失字段
   KeepDynamicVideo: boolean; // 补充原有缺失字段
   OnlySyncNew: boolean;
+  DebugLogEnabled: boolean;
+  VideoQuality: number;
   VideoEncoder: number;
-  CloseNfo:boolean;
+  CloseNfo: boolean;
+  SkipFileExistenceCheck: boolean;
+  StorageExpansionRootsText: string;
+  StorageMinFreeSpaceGb: number;
+  ActiveCollectStorageRootIndex: number;
+  ActiveFavoriteStorageRootIndex: number;
+  ActiveFollowedStorageRootIndex: number;
+  ActiveMixStorageRootIndex: number;
+  ActiveSeriesStorageRootIndex: number;
 }
 
 // 表单初始数据
 const formState: UnwrapRef<FormState> = reactive({
-  Cron: 30,
+  Cron: '30',
   Id: '0',
-  BatchCount: 10,
+  BatchCount: '10',
   LogKeepDay: 10,
   UperUseViedoTitle: false,
   // UperSaveTogether: false,
@@ -954,9 +989,60 @@ const formState: UnwrapRef<FormState> = reactive({
   MegDynamicVideo: false, // 初始化缺失字段
   KeepDynamicVideo: false, // 初始化缺失字段
   OnlySyncNew: false,
-  VideoEncoder: 264,
-  CloseNfo:false
+  DebugLogEnabled: true,
+  VideoQuality: 0,
+  VideoEncoder: 265,
+  CloseNfo: false,
+  SkipFileExistenceCheck: false,
+  StorageExpansionRootsText: '',
+  StorageMinFreeSpaceGb: 10,
+  ActiveCollectStorageRootIndex: 0,
+  ActiveFavoriteStorageRootIndex: 0,
+  ActiveFollowedStorageRootIndex: 0,
+  ActiveMixStorageRootIndex: 0,
+  ActiveSeriesStorageRootIndex: 0,
 });
+
+const checkFileExistence = computed({
+  get: () => !formState.SkipFileExistenceCheck,
+  set: (enabled: boolean) => {
+    formState.SkipFileExistenceCheck = !enabled;
+  },
+});
+
+const expansionRoots = computed(() =>
+  isDockerDeployment.value
+    ? selectedDockerExpansionRoots.value
+    : formState.StorageExpansionRootsText.split(';')
+        .map((path) => path.trim())
+        .filter((path) => path.length > 0)
+);
+
+const loadStorageDeploymentSettings = async () => {
+  const api = useApiStore();
+  try {
+    const cachedVersion = api.getCachedVer();
+    const version = cachedVersion?.code === 0 ? cachedVersion : await api.getVer(true);
+    isDockerDeployment.value = version?.code === 0 && version.data?.deploy !== 'fnos';
+
+    if (isDockerDeployment.value) {
+      storageRootsLoading.value = true;
+      const response = await api.apiGetDockerStorageExpansionRoots();
+      if (response.code === 0) {
+        dockerExpansionRoots.value = response.data || [];
+        selectedDockerExpansionRoots.value = selectedDockerExpansionRoots.value.filter((path) =>
+          dockerExpansionRoots.value.includes(path)
+        );
+      } else {
+        message.error(response.message || '获取 Docker 扩展目录失败');
+      }
+    }
+  } catch (error) {
+    console.error('读取部署类型或 Docker 扩展目录失败:', error);
+  } finally {
+    storageRootsLoading.value = false;
+  }
+};
 
 // 实时计算完整模板
 const computeFullTemplate = computed(() => {
@@ -1010,9 +1096,9 @@ const getConfig = () => {
         const parsedTemplateArr = parseTemplateToArr(fullTemplate);
 
         Object.assign(formState, {
-          Cron: res.data.cron,
-          Id: res.data.id,
-          BatchCount: res.data.batchCount,
+          Cron: String(res.data.cron ?? ''),
+          Id: String(res.data.id ?? res.data.Id ?? formState.Id),
+          BatchCount: String(res.data.batchCount ?? ''),
           DownImageVideo: res.data.downImageVideo,
           UperUseViedoTitle: res.data.uperUseViedoTitle,
           // UperSaveTogether: res.data.uperSaveTogether,
@@ -1029,8 +1115,29 @@ const getConfig = () => {
           MegDynamicVideo: res.data.megDynamicVideo || false, // 补充赋值
           KeepDynamicVideo: res.data.keepDynamicVideo || false, // 补充赋值
           OnlySyncNew: res.data.onlySyncNew,
-          VideoEncoder: res.data.videoEncoder,
-          CloseNfo:res.data.closeNfo
+          DebugLogEnabled: res.data.debugLogEnabled ?? true,
+          VideoQuality: res.data.videoQuality ?? 0,
+          VideoEncoder: res.data.videoEncoder ?? 265,
+          CloseNfo: res.data.closeNfo,
+          SkipFileExistenceCheck: res.data.skipFileExistenceCheck || false,
+          StorageExpansionRootsText: (() => {
+            try {
+              const parsedRoots: unknown = JSON.parse(res.data.storageExpansionRoots || '[]');
+              const roots = Array.isArray(parsedRoots)
+                ? parsedRoots.filter((path): path is string => typeof path === 'string')
+                : [];
+              selectedDockerExpansionRoots.value = roots;
+              return roots.join('; ');
+            } catch {
+              return '';
+            }
+          })(),
+          StorageMinFreeSpaceGb: res.data.storageMinFreeSpaceGb ?? 10,
+          ActiveCollectStorageRootIndex: res.data.activeCollectStorageRootIndex || 0,
+          ActiveFavoriteStorageRootIndex: res.data.activeFavoriteStorageRootIndex || 0,
+          ActiveFollowedStorageRootIndex: res.data.activeFollowedStorageRootIndex || 0,
+          ActiveMixStorageRootIndex: res.data.activeMixStorageRootIndex || 0,
+          ActiveSeriesStorageRootIndex: res.data.activeSeriesStorageRootIndex || 0,
         });
 
         tagData.value = JSON.parse(res.data.priorityLevel || '[]');
@@ -1061,9 +1168,6 @@ const parseTemplateToArr = (templateStr: string | null | undefined) => {
 };
 
 // 拖拽容器 ref
-const tagContainer = ref(null);
-let sortableInstance = ref<any>(null);
-// 模拟 Tag 数据
 const tagData = ref([
   { id: 1, name: '喜欢的视频', sort: 1 },
   { id: 2, name: '收藏的视频', sort: 2 },
@@ -1139,31 +1243,34 @@ const closeAudioListModal = () => {
 // 组件挂载时获取配置
 onMounted(async () => {
   getConfig();
+  await loadStorageDeploymentSettings();
   await getStorageConfig();
   await getEmailConfig();
   await loadStorageInventory();
   await loadLatestMigration();
-  await nextTick();
-  if (tagContainer.value) {
-    sortableInstance.value = new Sortable(tagContainer.value, {
-      handle: '.drag-handle',
-      animation: 150,
-      ghostClass: 'tag-ghost',
-      preventOnFilter: true,
-      onEnd: (evt) => {
-        const [movedTag] = tagData.value.splice(evt.oldIndex, 1);
-        tagData.value.splice(evt.newIndex, 0, movedTag);
-        updateTagSort();
-        console.log('最新 Tag 数据（含 sort）：', tagData.value);
-      },
-    });
-  } else {
-    console.warn('拖拽容器未找到，请检查 ref 绑定');
-  }
-});
 
-// 提交表单
+});
+const movePriority = (index: number, direction: -1 | 1) => {
+  const targetIndex = index + direction;
+  if (targetIndex < 0 || targetIndex >= tagData.value.length) return;
+
+  const [item] = tagData.value.splice(index, 1);
+  tagData.value.splice(targetIndex, 0, item);
+  updateTagSort();
+};
+
 const onSubmit = () => {
+  const cron = Number(formState.Cron);
+  const batchCount = Number(formState.BatchCount);
+  if (!/^\d+$/.test(formState.Cron) || !Number.isSafeInteger(cron) || cron < 15 || cron > 2147483647) {
+    message.error('同步周期必须是大于等于 15 分钟的整数');
+    return;
+  }
+  if (!/^\d+$/.test(formState.BatchCount) || !Number.isInteger(batchCount) || batchCount < 10 || batchCount > 40) {
+    message.error('单次最多下载数量必须是 10 到 40 之间的整数');
+    return;
+  }
+
   formRef.value
     ?.validate()
     .then(() => {
@@ -1174,6 +1281,14 @@ const onSubmit = () => {
 
       const submitData = {
         ...toRaw(formState),
+        Cron: cron,
+        BatchCount: batchCount,
+        StorageExpansionRoots: JSON.stringify(expansionRoots.value),
+        ActiveCollectStorageRootIndex: Math.min(formState.ActiveCollectStorageRootIndex, expansionRoots.value.length),
+        ActiveFavoriteStorageRootIndex: Math.min(formState.ActiveFavoriteStorageRootIndex, expansionRoots.value.length),
+        ActiveFollowedStorageRootIndex: Math.min(formState.ActiveFollowedStorageRootIndex, expansionRoots.value.length),
+        ActiveMixStorageRootIndex: Math.min(formState.ActiveMixStorageRootIndex, expansionRoots.value.length),
+        ActiveSeriesStorageRootIndex: Math.min(formState.ActiveSeriesStorageRootIndex, expansionRoots.value.length),
         FullFollowedTitleTemplate: fullTemplate,
         FollowedTitleTemplate: formState.FollowedTitleTemplate.join(''),
         PriorityLevel: JSON.stringify(tagData.value),
@@ -1182,9 +1297,10 @@ const onSubmit = () => {
       useApiStore()
         .apiUpdateConfig(submitData)
         .then((res) => {
-          if (res.code === 0) {
+          if (res.code === 0 && res.data !== false) {
             message.success('修改成功，同步任务将在5-10秒按新配置运行...');
             componentDisabled.value = true;
+            getConfig();
           } else {
             message.error(res.message || '更新配置失败', 8);
           }

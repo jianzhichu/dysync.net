@@ -1,4 +1,4 @@
-﻿using ClockSnowFlake;
+using ClockSnowFlake;
 using dy.net.model.dto;
 using dy.net.model.entity;
 using dy.net.model.response;
@@ -132,6 +132,37 @@ namespace dy.net.service
             return await _followRepository.GetBySecUId(uperId, myUid);
         }
 
+        public async Task<DouyinFollowed> GetAuthorProfileAsync(string uperId, string uperName)
+        {
+            if (!string.IsNullOrWhiteSpace(uperId))
+            {
+                var byId = await _followRepository.GetFirstAsync(x => x.UperId == uperId);
+                if (byId != null) return byId;
+            }
+
+            if (!string.IsNullOrWhiteSpace(uperName))
+            {
+                return await _followRepository.GetFirstAsync(x => x.UperName == uperName);
+            }
+
+            return null;
+        }
+
+        internal async Task<List<DouyinFollowed>> GetByUperIds(IEnumerable<string> uperIds, string myUid)
+        {
+            var ids = uperIds?
+                .Where(x => !string.IsNullOrWhiteSpace(x))
+                .Distinct()
+                .ToList() ?? new List<string>();
+
+            if (!ids.Any() || string.IsNullOrWhiteSpace(myUid))
+            {
+                return new List<DouyinFollowed>();
+            }
+
+            return await _followRepository.GetListAsync(x => x.mySelfId == myUid && ids.Contains(x.UperId));
+        }
+
         /// <summary>
         /// 打开或关闭同步
         /// </summary>
@@ -144,7 +175,7 @@ namespace dy.net.service
             if (followdOpendCount > 20 && dto.FullSync)
             {
                 //throw new Exception("抱歉，为了减少被风控的可能，关注列表最多同时开启20个全量同步");
-                Serilog.Log.Debug("为了减少被风控的可能，尽量不要同时开启这么多，虽然没限制！！！");
+                Serilog.Log.Information("为了减少被风控的可能，尽量不要同时开启这么多，虽然没限制！！！");
             }
 
             var followed = await _followRepository.GetByIdAsync(dto.Id);
@@ -153,6 +184,7 @@ namespace dy.net.service
                 followed.OpenSync = dto.OpenSync;
                 followed.FullSync = dto.OpenSync && dto.FullSync;
                 followed.SavePath = dto.SavePath;
+                followed.DownloadOriginalQuality = dto.DownloadOriginalQuality;
                 return await _followRepository.Update(followed);
             }
             return false;

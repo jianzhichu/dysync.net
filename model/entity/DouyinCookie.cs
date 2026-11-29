@@ -72,6 +72,37 @@ namespace dy.net.model.entity
         [SugarColumn(Length = 500, IsNullable = true)]
         public string FavSavePath { get; set; }
 
+        // Favorite/collection pagination state is internal and must not be overwritten by cookie form updates.
+        [SugarColumn(Length = 500, IsNullable = true)]
+        [System.Text.Json.Serialization.JsonIgnore]
+        [Newtonsoft.Json.JsonIgnore]
+        public string FavoritePageCursor { get; set; }
+
+        [SugarColumn(Length = 500, IsNullable = true)]
+        [System.Text.Json.Serialization.JsonIgnore]
+        [Newtonsoft.Json.JsonIgnore]
+        public string FavoriteBoundaryAwemeId { get; set; }
+
+        [SugarColumn(IsNullable = true)]
+        [System.Text.Json.Serialization.JsonIgnore]
+        [Newtonsoft.Json.JsonIgnore]
+        public bool FavoriteBackfillCompleted { get; set; }
+
+        [SugarColumn(Length = 500, IsNullable = true)]
+        [System.Text.Json.Serialization.JsonIgnore]
+        [Newtonsoft.Json.JsonIgnore]
+        public string CollectPageCursor { get; set; }
+
+        [SugarColumn(Length = 500, IsNullable = true)]
+        [System.Text.Json.Serialization.JsonIgnore]
+        [Newtonsoft.Json.JsonIgnore]
+        public string CollectBoundaryAwemeId { get; set; }
+
+        [SugarColumn(IsNullable = true)]
+        [System.Text.Json.Serialization.JsonIgnore]
+        [Newtonsoft.Json.JsonIgnore]
+        public bool CollectBackfillCompleted { get; set; }
+
         ///// <summary>
         ///// 最新收藏夹的分页页码
         ///// </summary>
@@ -131,7 +162,7 @@ namespace dy.net.model.entity
         /// <summary>
         /// 是否统一一个路径(savepath)
         /// </summary>
-        [SugarColumn(Length = 100, IsNullable = true, ColumnName = "useSinglePath")]
+        [SugarColumn(IsNullable = true, ColumnName = "useSinglePath")]
         public bool UseSinglePath { get; set; } = true;//默认true
 
         /// <summary>

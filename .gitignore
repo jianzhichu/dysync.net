@@ -12,3 +12,8 @@ data1
 /.dotnet-cli-home/
 /Properties/PublishProfiles/fn.pubxml.user
 /Properties/PublishProfiles/*.user
+/db/database.json
+/db/database-migration-history.json
+/db/database-migration-status.json
+/db/database2.json
+/db

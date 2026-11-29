@@ -1102,7 +1102,7 @@ public class VideoTaskServiceTests
                 });
                 database.CodeFirst.InitTables(new[]
                 {
-                    typeof(AppConfig), typeof(DouyinCookie), typeof(WebDavSettings), typeof(VideoDownloadTask),
+                    typeof(AppConfig), typeof(DouyinCookie), typeof(DouyinFollowed), typeof(WebDavSettings), typeof(VideoDownloadTask),
                     typeof(VideoDownloadTaskItem), typeof(MediaStorageHealth), typeof(StorageMigrationTask),
                     typeof(StorageMigrationItem), typeof(DouyinVideoDelete), typeof(DouyinVideo), typeof(DouyinReDownload),
                     typeof(OpenListSettings), typeof(OpenListTransferJob), typeof(OpenListDirectoryRepairTask),

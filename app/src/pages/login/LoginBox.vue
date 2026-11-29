@@ -1,26 +1,20 @@
 <template>
-  <ThemeProvider :color="{ 
-    middle: { 'bg-base': '#fff' },
-    primary: { DEFAULT: '#4f46e5', hover: '#4338ca' }
-  }">
-    <!-- 登录卡片 - 移动端全屏 + PC端保留原宽度 -->
-    <div class="login-box rounded-2xl shadow-lg p-6 md:p-8 lg:p-10 max-w-md w-full border border-gray-200 transition-all duration-500 hover:shadow-xl transform hover:-translate-y-1 mx-auto" style="box-sizing: border-box; max-width: 90vw;">
-      <!-- 顶部Logo区域 - 边框圈精准贴合Logo内容 -->
-      <div class="flex flex-col items-center mb-6 md:mb-8">
-        <div class="w-30 h-30 md:w-36 md:h-36 bg-primary/10 rounded-full flex items-center justify-center mb-4 md:mb-5">
-          <div class="w-24 h-24 md:w-28 h-28 rounded-full flex items-center justify-center">
-            <img src="/logo.png" alt="抖小云logo" class="w-18 h-18 md:w-20 h-20 object-contain" />
-          </div>
-        </div>
-        <h2 class="third-title text-xl md:text-2xl font-bold text-gray-800 tracking-tight">抖小云</h2>
+  <ThemeProvider :color="{
+      middle: { 'bg-base': 'transparent' },
+      primary: { DEFAULT: '#1677ff', hover: '#4096ff' }
+    }">
+    <section class="login-card">
+      <div class="brand-block">
+        <img src="/logo.png" alt="抖小云 Logo" class="brand-logo" />
+        <h1 class="brand-title">抖小云</h1>
+        <p class="brand-subtitle">轻松同步你喜欢的抖音视频</p>
       </div>
 
-      <a-form :model="form" :wrapperCol="{ span: 24 }" @finish="login" class="login-form w-full text-gray-700">
-        <!-- 用户名输入框 -->
-        <a-form-item :required="true" name="username" class="mb-4 md:mb-5" :validate-status="usernameStatus">
-          <a-input v-model:value="form.username" autocomplete="new-username" placeholder="请输入用户名" class="login-input h-[46px] md:h-[50px] rounded-lg bg-gray-50 border-gray-200 text-gray-800 placeholder:text-gray-400 focus:border-primary focus:bg-white text-base transition-all duration-300 focus:ring-2 focus:ring-primary/20" style="padding: 0 12px;">
+      <a-form :model="form" :wrapperCol="{ span: 24 }" @finish="login" class="login-form">
+        <a-form-item :required="true" name="username" :validate-status="usernameStatus" class="form-item">
+          <a-input v-model:value="form.username" autocomplete="new-username" placeholder="用户名" class="login-input">
             <template #prefix>
-              <svg class="w-4 h-4 md:w-5 md:h-5 text-gray-400 mr-2" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <svg class="input-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
                 <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path>
                 <circle cx="12" cy="7" r="4"></circle>
               </svg>
@@ -28,38 +22,26 @@
           </a-input>
         </a-form-item>
 
-        <!-- 密码输入框 -->
-        <a-form-item :required="true" name="password" class="mb-2" :validate-status="passwordStatus">
-          <a-input v-model:value="form.password" autocomplete="new-password" placeholder="请输入密码" class="login-input h-[46px] md:h-[50px] rounded-lg bg-gray-50 border-gray-200 text-gray-800 placeholder:text-gray-400 focus:border-primary focus:bg-white text-base transition-all duration-300 focus:ring-2 focus:ring-primary/20" :type="showPassword ? 'text' : 'password'" style="padding: 0 12px;">
+        <a-form-item :required="true" name="password" :validate-status="passwordStatus" class="form-item">
+          <a-input v-model:value="form.password" autocomplete="new-password" placeholder="密码" class="login-input" :type="showPassword ? 'text' : 'password'">
             <template #prefix>
-              <svg class="w-4 h-4 md:w-5 md:h-5 text-gray-400 mr-2" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
+              <svg class="input-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+                <rect x="3" y="11" width="18" height="10" rx="2"></rect>
                 <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
               </svg>
             </template>
-            <!-- 密码显示/隐藏图标 -->
             <template #suffix>
-              <div class="w-8 h-8 flex items-center justify-center" @click="showPassword = !showPassword">
-                <EyeOutlined v-if="showPassword" class="text-gray-400 hover:text-primary cursor-pointer transition-colors duration-300 text-lg" aria-label="隐藏密码" />
-                <EyeInvisibleOutlined v-else class="text-gray-400 hover:text-primary cursor-pointer transition-colors duration-300 text-lg" aria-label="显示密码" />
-              </div>
+              <button class="password-toggle" type="button" @click="showPassword = !showPassword">
+                <EyeOutlined v-if="showPassword" aria-label="隐藏密码" />
+                <EyeInvisibleOutlined v-else aria-label="显示密码" />
+              </button>
             </template>
           </a-input>
         </a-form-item>
 
-        <!-- 记住密码 -->
-        <div class="flex items-center justify-between mb-5 md:mb-6 px-1">
-          <a-form-item class="mb-0">
-            <a-checkbox v-model:checked="rememberPassword" class="text-gray-600 hover:text-primary transition-colors duration-300 cursor-pointer">
-              <span class="text-xs md:text-sm">记住密码</span>
-            </a-checkbox>
-          </a-form-item>
-
-          <a-form-item class="mb-0">
-            <div class="text-gray-600 hover:text-primary transition-colors duration-300 cursor-pointer" @click="handleForgotPassword">
-              <span class="text-xs md:text-sm">忘记密码</span>
-            </div>
-          </a-form-item>
+        <div class="form-options">
+          <a-checkbox v-model:checked="rememberPassword" class="remember-check">记住密码</a-checkbox>
+          <button class="forgot-link" type="button" @click="handleForgotPassword">忘记密码?</button>
         </div>
 
         <!-- 登录按钮 -->
@@ -69,31 +51,46 @@
         </a-button>
         <div class="login-submit-status" aria-live="polite">{{ loading ? '正在登录，请稍候' : '' }}</div>
       </a-form>
-    </div>
+    </section>
   </ThemeProvider>
 
-  <!-- 忘记密码弹窗 -->
-  <a-modal v-model:visible="forgotModalVisible" title="密码重置教程" width="50%" :max-width="500" centered :mask-closable="false" :footer="null" class="forgot-modal">
-    <div class="p-2">
-      <!-- 步骤说明 -->
-      <div class="space-y-4 mb-6">
-        <div class="flex items-start">
-          <div class="flex-shrink-0 w-6 h-6 rounded-full bg-primary text-white flex items-center justify-center text-sm mr-3 mt-0.5">1</div>
-          <div class="flex-1 text-gray-700 text-sm leading-relaxed">在 db 目录下新建一个文本文件，命名为 <span class="px-2 py-0.5 bg-gray-100 text-primary font-medium rounded text-sm">pwd.txt</span></div>
-        </div>
-        <div class="flex items-start">
-          <div class="flex-shrink-0 w-6 h-6 rounded-full bg-primary text-white flex items-center justify-center text-sm mr-3 mt-0.5">2</div>
-          <div class="flex-1 text-gray-700 text-sm leading-relaxed">打开文件写入你要设置的新密码，留空则自动重置为默认密码：<span class="px-2 py-0.5 bg-gray-100 text-primary font-medium rounded text-sm">douyin2026</span></div>
-        </div>
-        <div class="flex items-start">
-          <div class="flex-shrink-0 w-6 h-6 rounded-full bg-primary text-white flex items-center justify-center text-sm mr-3 mt-0.5">3</div>
-          <div class="flex-1 text-gray-700 text-sm leading-relaxed">重启 docker服务或者飞牛安装的抖小云应用 ，使用新密码登录即可</div>
-        </div>
+  <a-modal v-model:visible="forgotModalVisible" width="min(500px, 92vw)" centered :mask-closable="false" :footer="null" wrapClassName="forgot-modal-wrap">
+    <template #title>
+      <div class="reset-modal-title">
+        <span class="reset-modal-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+            <rect x="3" y="10" width="18" height="11" rx="2"></rect>
+            <path d="M7 10V7a5 5 0 0 1 9.6-2"></path>
+            <path d="M16 2v5h5"></path>
+          </svg>
+        </span>
+        <span class="reset-modal-heading">
+          <strong>找回登录密码</strong>
+          <small>按下面步骤在 NAS 上重置</small>
+        </span>
+      </div>
+    </template>
+
+    <div class="reset-guide">
+      <div class="reset-tip">
+        这是本地部署工具，密码需要在应用数据目录中重置。
       </div>
 
-      <!-- 知道了按钮 -->
-      <div class="flex justify-center">
-        <a-button type="primary" class="h-10 px-8 rounded-lg" @click="forgotModalVisible = false">
+      <div class="reset-step">
+        <span class="step-number">1</span>
+        <div>在 <code>db</code> 目录下新建文本文件，命名为 <code>pwd.txt</code></div>
+      </div>
+      <div class="reset-step">
+        <span class="step-number">2</span>
+        <div>写入新的密码；留空则重置为默认密码 <code>douyin2026</code></div>
+      </div>
+      <div class="reset-step">
+        <span class="step-number">3</span>
+        <div>重启 Docker 服务或飞牛上的抖小云应用，再使用新密码登录</div>
+      </div>
+
+      <div class="reset-actions">
+        <a-button type="primary" class="reset-close-button" @click="forgotModalVisible = false">
           我知道了
         </a-button>
       </div>
@@ -189,7 +186,7 @@ async function login(params: LoginFormProps) {
     message.success('登录成功！');
   } catch (e: any) {
     emit('failure', e.message || '登录失败', params);
-    message.error(e.data?.erro || '登录失败，请重试');
+    message.error(e?.message || e?.data?.message || '登录失败，请重试');
   } finally {
     loading.value = false;
   }

@@ -138,6 +138,25 @@ public class WorkReplacementTests
     }
 
     [Fact]
+    public async Task ReplacementCommit_UpdatesUpstreamStatisticsInTheSameTransaction()
+    {
+        using var host = Host.Create();
+        host.Database.CodeFirst.InitTables(typeof(DouyinVideoStatistic), typeof(DouyinVideoCategoryStatistic), typeof(DouyinVideoAuthorStatistic));
+        var (video, job) = await SeedAsync(host);
+        var statistics = new DouyinVideoStatisticsService(host.Database);
+        await statistics.EnsureInitializedAsync();
+        var before = await statistics.GetStaticsAsync();
+        var service = new WorkReplacementService(host.Database, new Source { Work = Work() }, new Media(),
+            new MediaStorageRouter(new LocalMediaStorage(), host.WebDav, host.OpenList), new DouyinCommonService(host.Database), statistics: statistics);
+        var result = await service.ReplaceAsync(job, default);
+        var after = await statistics.GetStaticsAsync();
+        Assert.Equal(before.VideoCount, after.VideoCount);
+        Assert.Equal(before.AuthorCount, after.AuthorCount);
+        Assert.Equal(result.FileSize, (await host.Database.Queryable<DouyinVideoStatistic>().SingleAsync()).TotalFileSize);
+        Assert.True(File.Exists(video.VideoSavePath));
+    }
+
+    [Fact]
     public async Task DatabaseCommitFailure_RollsBackRecordAndJobAndRetainsOldBytes()
     {
         using var host = Host.Create();

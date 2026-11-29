@@ -1,4 +1,6 @@
-﻿using dy.net.job;
+using dy.net.job;
+using dy.net.model.dto;
+using dy.net.model.entity;
 using dy.net.service;
 using dy.net.utils;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
@@ -37,12 +39,15 @@ namespace dy.net.extension
         #region 静态缓存字段（核心优化：避免重复计算/读取）
         // 只读静态字段，防止外部随意修改，减少内存混乱
         public static  string FnDataFolder;
-        // 缓存JWT密钥字节数组，避免重复编码
-        private static readonly byte[] _jwtKeyBytes;
         // 缓存部署配置，避免重复读取Appsettings
         private static readonly string _deployConfig;
         // 缓存实体程序集类型，避免SqlSugar每次都反射（核心内存优化）
         private static readonly Type[] _entityTypes;
+        // CodeFirst 只允许在应用启动阶段执行一次，避免每个请求重复建表/改表。
+        private static readonly SemaphoreSlim _databaseInitLock = new(1, 1);
+        private static int _databaseInitialized;
+        // Start quietly until the persisted setting is loaded after database initialization.
+        private static readonly LoggingLevelSwitch _loggingLevelSwitch = new(LogEventLevel.Information);
         // 缓存响应压缩MIME类型，避免每次请求拼接
         private static readonly IEnumerable<string> _compressionMimeTypes;
         #endregion
@@ -50,14 +55,8 @@ namespace dy.net.extension
         #region 静态构造函数（仅执行一次，初始化所有缓存）
         static ServiceExtension()
         {
-            // 初始化JWT密钥（仅一次）
-            _jwtKeyBytes = Encoding.ASCII.GetBytes(Md5Util.JWT_TOKEN_KEY);
-         
-            // 初始化实体类型（仅一次反射，缓存结果）
-            Assembly entityAssembly = Assembly.GetExecutingAssembly();
-            _entityTypes = entityAssembly.GetTypes()
-                .Where(t => t.Namespace != null && t.Namespace.StartsWith("dy.net.model.entity"))
-                .ToArray();
+            // 业务表使用显式白名单，绝不把 Qrtz* 实体交给 SqlSugar CodeFirst。
+            _entityTypes = BusinessEntityRegistry.Types;
             // 初始化响应压缩MIME类型（仅一次拼接，缓存结果）
             //_compressionMimeTypes = ResponseCompressionDefaults.MimeTypes.Concat(new[]
             //{
@@ -198,10 +197,15 @@ namespace dy.net.extension
         }
 
         /// <summary>
-        /// 配置JWT认证：缓存密钥字节数组，避免重复编码
+        /// 配置 JWT 认证。签名密钥由 JwtTokenService 统一管理，
+        /// 应用重启后不会再随机变化。
         /// </summary>
-        public static void ConfigureJwtAuthentication(this IServiceCollection services)
+        public static void ConfigureJwtAuthentication(
+            this IServiceCollection services,
+            JwtTokenService jwtTokenService)
         {
+            ArgumentNullException.ThrowIfNull(jwtTokenService);
+
             services.AddAuthentication(options =>
             {
                 options.DefaultAuthenticateScheme = JwtBearerDefaults.AuthenticationScheme;
@@ -209,76 +213,163 @@ namespace dy.net.extension
             })
             .AddJwtBearer(options =>
             {
+                options.RequireHttpsMetadata = false;
+                options.SaveToken = true;
+                options.TokenValidationParameters = jwtTokenService.CreateValidationParameters();
                 options.Events = new JwtBearerEvents
                 {
                     OnMessageReceived = context =>
                     {
-                        // 优化：减少LINQ调用，直接取值（减少临时对象创建）
                         var authHeader = context.Request.Headers["Authorization"].FirstOrDefault();
-                        if (!string.IsNullOrEmpty(authHeader) && authHeader.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase))
+                        if (!string.IsNullOrWhiteSpace(authHeader) &&
+                            authHeader.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase))
                         {
-                            context.Token = authHeader.Substring(7);
+                            context.Token = authHeader.Substring(7).Trim();
                         }
+
+                        return Task.CompletedTask;
+                    },
+                    OnAuthenticationFailed = context =>
+                    {
+                        context.Response.Headers["X-Auth-Error"] =
+                            context.Exception is SecurityTokenExpiredException
+                                ? "TOKEN_EXPIRED"
+                                : "TOKEN_INVALID";
+
+                        Log.Warning(
+                            context.Exception,
+                            "JWT认证失败，Path={Path}，ErrorType={ErrorType}",
+                            context.Request.Path,
+                            context.Response.Headers["X-Auth-Error"].ToString());
+
+                        return Task.CompletedTask;
+                    },
+                    OnChallenge = context =>
+                    {
+                        if (!context.Response.Headers.ContainsKey("X-Auth-Error"))
+                        {
+                            context.Response.Headers["X-Auth-Error"] = "AUTH_REQUIRED";
+                        }
+
                         return Task.CompletedTask;
                     }
                 };
-                options.RequireHttpsMetadata = false;
-                options.SaveToken = true;
-                options.TokenValidationParameters = new TokenValidationParameters
-                {
-                    ValidateIssuerSigningKey = true,
-                    IssuerSigningKey = new SymmetricSecurityKey(_jwtKeyBytes), // 使用缓存的密钥
-                    ValidateIssuer = false,
-                    ValidateAudience = false,
-                    ValidateLifetime = true,
-                    ClockSkew = TimeSpan.FromSeconds(60)
-                };
             });
         }
 
-        /// <summary>
-        /// SqlSugar注册：核心优化-使用缓存的实体类型+缓存连接字符串+移除空AOP委托
-        /// </summary>
+        // Compatibility entrypoints for existing fnOS tooling and isolated SQLite fixtures.
         public static void AddSqlsugar(this IServiceCollection services, string dbpath)
         {
-            // 提前创建连接字符串，避免每次创建ISqlSugarClient都调用（减少重复计算）
-            string sqliteConn = CreateSqliteDBConn(dbpath);
-            // Schema initialization is a one-time startup gate. Running CodeFirst in every scoped client
-            // caused concurrent requests/workers to race schema changes and made upgrade failures non-fatal.
-            using (var initializer = CreateSqlSugarClient(sqliteConn, initializeSchema: false))
-            {
-                initializer.DbMaintenance.CreateDatabase();
-                initializer.CodeFirst.InitTables(_entityTypes);
-            }
-            services.AddScoped<ISqlSugarClient>(db =>
-            {
-                return CreateSqlSugarClient(sqliteConn, initializeSchema: false);
-            });
+            var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string>
+                { ["dbtype"] = DatabaseKinds.Sqlite }).Build();
+            var database = new DatabaseConfigurationService(configuration, dbpath);
+            services.AddSingleton(database);
+            using var initializer = new SqlSugarClient(database.CreateConnectionConfig(database.GetActiveSettings()));
+            database.EnsureDatabaseAvailable(initializer, database.GetActiveSettings());
+            initializer.CodeFirst.InitTables(_entityTypes);
+            QuartzSchemaInitializer.EnsureCreated(initializer);
+            services.AddSqlsugar(database);
         }
 
-        private static SqlSugarClient CreateSqlSugarClient(string connectionString, bool initializeSchema)
+        public static void AddQuartzService(this IServiceCollection services, string dbpath)
         {
-            return new SqlSugarClient(new ConnectionConfig
+            var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string>
+                { ["dbtype"] = DatabaseKinds.Sqlite }).Build();
+            var database = new DatabaseConfigurationService(configuration, dbpath);
+            using var initializer = new SqlSugarClient(database.CreateConnectionConfig(database.GetActiveSettings()));
+            QuartzSchemaInitializer.EnsureCreated(initializer);
+            services.AddQuartzService(database);
+        }
+
+        /// <summary>
+        /// 注册 SqlSugar。这里只创建请求级客户端，不再执行 CodeFirst。
+        /// CodeFirst 由 InitializeDatabaseAsync 在应用启动时统一执行一次。
+        /// </summary>
+        public static void AddSqlsugar(
+            this IServiceCollection services,
+            DatabaseConfigurationService databaseConfiguration)
+        {
+            var settings = databaseConfiguration.GetActiveSettings();
+
+            services.AddScoped<ISqlSugarClient>(_ =>
             {
-                ConnectionString = connectionString,
-                InitKeyType = InitKeyType.Attribute,
-                DbType = DbType.Sqlite,
-                IsAutoCloseConnection = true
-            }, db =>
-            {
-                db.Aop.OnError = e => Serilog.Log.Error(e, $"SqlSugar执行错误：{e.Message}，SQL：{e.Sql}");
-                if (initializeSchema)
+                return new SqlSugarClient(
+                    databaseConfiguration.CreateConnectionConfig(settings), db =>
                 {
-                    db.DbMaintenance.CreateDatabase();
-                    db.CodeFirst.InitTables(_entityTypes);
-                }
+                    db.Aop.OnError = e =>
+                    {
+                        Log.Error(e, "SqlSugar执行错误：{Message}，SQL：{Sql}", e.Message, e.Sql);
+                    };
+                });
             });
         }
 
         /// <summary>
-        /// Quartz服务注册：核心优化-提前创建连接字符串+合理的线程池配置
+        /// 应用启动时初始化数据库一次。
+        /// 避免每次解析 ISqlSugarClient 都运行 CreateDatabase/CodeFirst，
+        /// 解决连续刷新时并发 DDL、SQLite 锁和请求异常问题。
         /// </summary>
-        public static void AddQuartzService(this IServiceCollection services, string dbPath)
+        public static async Task InitializeDatabaseAsync(this IServiceProvider serviceProvider)
+        {
+            if (Volatile.Read(ref _databaseInitialized) == 1)
+            {
+                return;
+            }
+
+            await _databaseInitLock.WaitAsync();
+            try
+            {
+                if (_databaseInitialized == 1)
+                {
+                    return;
+                }
+
+                using var scope = serviceProvider.CreateScope();
+                var db = scope.ServiceProvider.GetRequiredService<ISqlSugarClient>();
+                var databaseConfiguration = scope.ServiceProvider
+                    .GetRequiredService<DatabaseConfigurationService>();
+                var databaseSettings = databaseConfiguration.GetActiveSettings();
+
+                Log.Debug("开始执行数据库初始化和 CodeFirst，共 {EntityCount} 个实体", _entityTypes.Length);
+                databaseConfiguration.EnsureDatabaseAvailable(db, databaseSettings);
+                db.CodeFirst.InitTables(_entityTypes);
+                // Quartz runtime tables use its official ADO schema, not business CodeFirst.
+                QuartzSchemaInitializer.EnsureCreated(db);
+                // CodeFirst 完成后补建业务索引。
+                // 使用 IF NOT EXISTS，已有数据库和重复启动都安全。
+                EnsureDouyinVideoIndexes(db);
+                // 首次升级时从视频表聚合一次；之后所有视频写入均事务性维护统计表。
+                var videoStatisticsService = scope.ServiceProvider
+                    .GetRequiredService<DouyinVideoStatisticsService>();
+                await videoStatisticsService.EnsureInitializedAsync();
+                // Save Compose-selected settings only after the database initialized
+                // successfully, so they remain available as the migration source if
+                // the Compose overrides are temporarily removed later.
+                if (databaseConfiguration.HasDockerDatabaseOverride)
+                {
+                    databaseConfiguration.Save(databaseSettings);
+                }
+
+                Volatile.Write(ref _databaseInitialized, 1);
+                Log.Debug("数据库初始化和 CodeFirst 执行完成");
+            }
+            catch (Exception ex)
+            {
+                Log.Error(ex, "数据库初始化或 CodeFirst 执行失败，应用停止启动");
+                throw;
+            }
+            finally
+            {
+                _databaseInitLock.Release();
+            }
+        }
+
+        /// <summary>
+        /// Quartz服务注册：按当前业务数据库选择对应的持久化驱动。
+        /// </summary>
+        public static void AddQuartzService(
+            this IServiceCollection services,
+            DatabaseConfigurationService databaseConfiguration)
         {
             // 注册Job（原有逻辑，保留Scoped生命周期，符合Quartz特性）
             services.AddScoped<DouyinCollectSyncJob>();
@@ -290,8 +381,7 @@ namespace dy.net.extension
             services.AddScoped<DouyinSeriesSyncJob>();
             services.AddScoped<DouyinLiveStatusJob>();
 
-            // 提前创建Quartz的SQLite连接字符串，避免重复调用
-            string quartzConn = CreateSqliteDBConn(dbPath);
+            var databaseSettings = databaseConfiguration.GetActiveSettings();
             services.AddQuartz(q =>
             {
                 q.SchedulerId = "DouyinQuartzScheduler";
@@ -300,18 +390,38 @@ namespace dy.net.extension
                 q.UseDedicatedThreadPool(5);
                 q.MisfireThreshold = TimeSpan.FromMinutes(2);
 
-                q.UsePersistentStore(s =>
+                q.UsePersistentStore(store =>
                 {
-                    s.UseMicrosoftSQLite(config =>
+                    store.UseProperties = true;
+                    store.PerformSchemaValidation = true;
+                    store.UseSystemTextJsonSerializer();
+
+                    switch (databaseSettings.DbType)
                     {
-                        config.ConnectionString = quartzConn; // 使用提前创建的连接字符串
-                        config.TablePrefix = "QRTZ_";
-                    });
-                    // All Quartz job data used by this application consists of strings. Persist it as
-                    // properties and use the supported JSON serializer. BinaryFormatter is disabled on
-                    // current .NET runtimes and prevented manual triggers from being stored.
-                    s.UseProperties = true;
-                    s.UseSystemTextJsonSerializer();
+                        case DatabaseKinds.MySql:
+                            store.UseMySqlConnector(options =>
+                            {
+                                options.ConnectionString = databaseSettings.ConnectionString;
+                                options.TablePrefix = "QRTZ_";
+                            });
+                            break;
+
+                        case DatabaseKinds.PostgreSql:
+                            store.UsePostgres(options =>
+                            {
+                                options.ConnectionString = databaseSettings.ConnectionString;
+                                options.TablePrefix = "QRTZ_";
+                            });
+                            break;
+
+                        default:
+                            store.UseMicrosoftSQLite(options =>
+                            {
+                                options.ConnectionString = databaseSettings.ConnectionString;
+                                options.TablePrefix = "QRTZ_";
+                            });
+                            break;
+                    }
                 });
             });
 
@@ -417,6 +527,8 @@ namespace dy.net.extension
                     !type.IsAbstract &&
                     !type.IsGenericTypeDefinition &&
                     !typeof(IHostedService).IsAssignableFrom(type) &&
+                    // 尊重显式注册，避免把带运行时构造参数的服务再次注册为 Transient。
+                    !services.Any(descriptor => descriptor.ServiceType == type) &&
                     type.Namespace != null &&
                     (includeSubNamespaces
                         ? type.Namespace.StartsWith(@namespace, StringComparison.Ordinal)
@@ -444,6 +556,77 @@ namespace dy.net.extension
             }
 
             return services;
+        }
+
+        /// <summary>
+        /// 启动时为 dy_collect_video 补建常用查询索引。
+        /// 仅由 InitializeDatabaseAsync 调用，一个进程最多执行一次。
+        /// </summary>
+        private static void EnsureDouyinVideoIndexes(
+            ISqlSugarClient db)
+        {
+            var isMySql = db.CurrentConnectionConfig.DbType == DbType.MySql;
+            var isPostgreSql = db.CurrentConnectionConfig.DbType == DbType.PostgreSQL;
+            var quote = isMySql ? "`" : "\"";
+            var ifNotExists = isMySql ? string.Empty : "IF NOT EXISTS ";
+            // SqlSugar PostgreSQL CodeFirst normalizes unconfigured entity column names
+            // to lower case. Quoted PascalCase identifiers therefore address different,
+            // non-existent columns (for example "AwemeId" instead of "awemeid").
+            string Q(string name)
+            {
+                var identifier = isPostgreSql ? name.ToLowerInvariant() : name;
+                return $"{quote}{identifier}{quote}";
+            }
+
+            (string Name, string Sql)[] indexes =
+            {
+                // 按作品 ID 查询、去重和批量存在性判断。
+                ("idx_dy_collect_video_aweme_id", $"CREATE INDEX {ifNotExists}{Q("idx_dy_collect_video_aweme_id")} ON {Q("dy_collect_video")} ({Q("AwemeId")})"),
+
+                // 默认分页、最近记录和同步日期范围查询。
+                ("idx_dy_collect_video_sync_time", $"CREATE INDEX {ifNotExists}{Q("idx_dy_collect_video_sync_time")} ON {Q("dy_collect_video")} ({Q("SyncTime")} DESC)"),
+
+                // 按视频类型筛选并按同步时间倒序。
+                ("idx_dy_collect_video_type_sync", $"CREATE INDEX {ifNotExists}{Q("idx_dy_collect_video_type_sync")} ON {Q("dy_collect_video")} ({Q("ViedoType")}, {Q("SyncTime")} DESC)"),
+
+                // 按账号筛选并按同步时间倒序。
+                ("idx_dy_collect_video_cookie_sync", $"CREATE INDEX {ifNotExists}{Q("idx_dy_collect_video_cookie_sync")} ON {Q("dy_collect_video")} ({Q("CookieId")}, {Q("SyncTime")} DESC)"),
+
+                // 同时按视频类型、账号筛选。
+                ("idx_dy_collect_video_type_cookie_sync", $"CREATE INDEX {ifNotExists}{Q("idx_dy_collect_video_type_cookie_sync")} ON {Q("dy_collect_video")} ({Q("ViedoType")}, {Q("CookieId")}, {Q("SyncTime")} DESC)"),
+
+                // 收藏夹、合集、短剧的记录数量统计。
+                ("idx_dy_collect_video_category", $"CREATE INDEX {ifNotExists}{Q("idx_dy_collect_video_category")} ON {Q("dy_collect_video")} ({Q("CateId")}, {Q("CateXId")}, {Q("ViedoType")})"),
+
+                // 关注视频重复标题编号查询。
+                ("idx_dy_collect_video_author_title_time", $"CREATE INDEX {ifNotExists}{Q("idx_dy_collect_video_author_title_time")} ON {Q("dy_collect_video")} ({Q("AuthorId")}, {Q("ViedoType")}, {Q("VideoTitleSimplify")}, {Q("CreateTime")} DESC)"),
+
+                // 按博主用户 ID 查询视频。
+                ("idx_dy_collect_video_dy_user_id", $"CREATE INDEX {ifNotExists}{Q("idx_dy_collect_video_dy_user_id")} ON {Q("dy_collect_video")} ({Q("DyUserId")})")
+            };
+
+            foreach (var index in indexes)
+            {
+                if (isMySql &&
+                    DatabaseIndexHelper.MySqlIndexExists(
+                        db,
+                        "dy_collect_video",
+                        index.Name))
+                {
+                    continue;
+                }
+
+                db.Ado.ExecuteCommand(index.Sql);
+            }
+
+            // 更新查询优化器统计信息。MySQL 的 ANALYZE 语法与
+            // SQLite/PostgreSQL 不同，不能使用双引号表名。
+            var analyzeSql = isMySql
+                ? $"ANALYZE TABLE {Q("dy_collect_video")}"
+                : $"ANALYZE {Q("dy_collect_video")}";
+            db.Ado.ExecuteCommand(analyzeSql);
+
+            Log.Debug("dy_collect_video 索引检查完成，索引数量={IndexCount}",indexes.Length);
         }
 
 
@@ -566,15 +749,18 @@ namespace dy.net.extension
         /// </summary>
         public static void ConfigureLogging(this WebApplicationBuilder builder)
         {
-            builder.Host.ConfigureLogging(logging => logging.ClearProviders())
-                       .UseSerilog();
+            builder.Host.ConfigureLogging(logging =>
+            {
+                logging.ClearProviders();
+                logging.AddFilter("Quartz", LogLevel.None);
+                logging.AddFilter("System.Net.Http.HttpClient.douyin-client", LogLevel.Warning);
+            }).UseSerilog();
             string dateFile = "";// DateTime.Now.ToString("yyyyMMdd");
 
             Log.Logger = new LoggerConfiguration()
                 //.MinimumLevel.Override("Microsoft", LogEventLevel.Warning)
-                .MinimumLevel.Is(LogEventLevel.Debug)
+                .MinimumLevel.ControlledBy(_loggingLevelSwitch)
                 .Enrich.FromLogContext()
-                .Filter.ByExcluding(e => e.Level == LogEventLevel.Information) // 排除Info级别的日志
                 .Filter.ByExcluding(Matching.FromSource("Microsoft"))
                 // Quartz 的 Debug 日志非常密集，但 Warning/Error 必须保留，否则任务在进入
                 // 业务代码前失败时，任务中心还没有记录，用户也看不到任何错误原因。
@@ -582,12 +768,24 @@ namespace dy.net.extension
                     e.Level < LogEventLevel.Warning
                     && e.Properties.TryGetValue("SourceContext", out var source)
                     && source.ToString().Contains("Quartz", StringComparison.OrdinalIgnoreCase))
+                .Filter.ByExcluding(e => e.MessageTemplate.Text.Contains("Registering datasource", StringComparison.Ordinal))
+                .Filter.ByExcluding(e =>
+                    e.MessageTemplate.Text.StartsWith("Start processing HTTP request", StringComparison.Ordinal) ||
+                    e.MessageTemplate.Text.StartsWith("Sending HTTP request", StringComparison.Ordinal) ||
+                    e.MessageTemplate.Text.StartsWith("Received HTTP response headers", StringComparison.Ordinal) ||
+                    e.MessageTemplate.Text.StartsWith("End processing HTTP request", StringComparison.Ordinal))
                 .WriteTo.Console(new RenderedCompactJsonFormatter(), LogEventLevel.Debug)
                 //.WriteTo.MySQL(connectionString: builder.Configuration.GetConnectionString("DbConnectionString"), tableName: "Logs") // 输出到数据库
                 .WriteTo.Logger(configure => configure
                     .Filter.ByIncludingOnly(e => e.Level == LogEventLevel.Debug)
                     .WriteTo.File(
                         $"logs/log-debug-{dateFile}.txt",
+                        rollingInterval: RollingInterval.Day,
+                        outputTemplate: "{Timestamp:yyyy-MM-dd HH:mm:ss.fff zzz} [{Level:u3}] {Message:lj}{NewLine}{Exception}"))
+                .WriteTo.Logger(configure => configure
+                    .Filter.ByIncludingOnly(e => e.Level == LogEventLevel.Information)
+                    .WriteTo.File(
+                        $"logs/log-info-{dateFile}.txt",
                         rollingInterval: RollingInterval.Day,
                         outputTemplate: "{Timestamp:yyyy-MM-dd HH:mm:ss.fff zzz} [{Level:u3}] {Message:lj}{NewLine}{Exception}"))
                 //.WriteTo.Logger(configure => configure
@@ -608,6 +806,11 @@ namespace dy.net.extension
                 //    outputTemplate: "{Timestamp:yyyy-MM-dd HH:mm:ss.fff zzz} [{Level:u3}] {Message:lj}{NewLine}{Exception}",
                 //    restrictedToMinimumLevel: LogEventLevel.Debug)
                 .CreateLogger();
+        }
+
+        public static void SetDebugLoggingEnabled(bool enabled)
+        {
+            _loggingLevelSwitch.MinimumLevel = enabled ? LogEventLevel.Debug : LogEventLevel.Information;
         }
 
         /// <summary>
