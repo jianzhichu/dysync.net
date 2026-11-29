@@ -276,7 +276,7 @@ namespace dy.net.Controllers
                     return ApiResult.Fail($"视频不存在：{vid}");
                 }
 
-                var expectedKey = (viedo.FileHash + viedo.AuthorId).Md5();
+                var expectedKey = viedo.ShareKey ?? (viedo.FileHash + viedo.AuthorId).Md5();
                 if (expectedKey != k)
                 {
                     return ApiResult.Fail($"视频地址无效");

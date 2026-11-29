@@ -18,7 +18,19 @@ namespace dy.net.service
 
         public async Task<IReadOnlyList<string>> ResolveAsync(DouyinVideo video, DouyinCookie cookie, CancellationToken cancellationToken)
         {
-            if (video == null || cookie == null || string.IsNullOrWhiteSpace(cookie.Cookies)) return Array.Empty<string>();
+            // Keep the migration URL API's historical empty-result contract.
+            try
+            {
+                var work = await ResolveWorkAsync(video, cookie, cancellationToken);
+                return work == null ? Array.Empty<string>() : ExtractUrls(work);
+            }
+            catch (InvalidOperationException) { return Array.Empty<string>(); }
+        }
+
+        public virtual async Task<Aweme> ResolveWorkAsync(DouyinVideo video, DouyinCookie cookie, CancellationToken cancellationToken)
+        {
+            if (video == null || cookie == null || string.IsNullOrWhiteSpace(cookie.Cookies))
+                throw new InvalidOperationException("无法核实原作品：账号授权不可用，原版本已保留。");
             var category = string.IsNullOrWhiteSpace(video.CateId)
                 ? null
                 : await _db.Queryable<DouyinCollectCate>().InSingleAsync(video.CateId);
@@ -27,21 +39,23 @@ namespace dy.net.service
                 : null;
 
             var cursor = "0";
-            for (var page = 0; page < 500 && !cancellationToken.IsCancellationRequested; page++)
+            for (var page = 0; page < 500; page++)
             {
-                var response = await FetchAsync(video, cookie, category, followed, cursor);
-                if (response?.StatusCode != 0 || response.AwemeList == null) return Array.Empty<string>();
+                cancellationToken.ThrowIfCancellationRequested();
+                var response = await FetchAsync(video, cookie, category, followed, cursor).WaitAsync(cancellationToken);
+                if (response?.StatusCode != 0 || response.AwemeList == null)
+                    throw new InvalidOperationException("无法核实原作品：抖音返回异常或无访问权限，原版本已保留。");
                 var match = response.AwemeList.FirstOrDefault(x => x.AwemeId == video.AwemeId);
-                if (match != null) return ExtractUrls(match);
+                if (match != null) return match;
                 if (response.HasMore != 1) break;
                 var next = response.Cursor ?? response.MaxCursor;
                 if (string.IsNullOrWhiteSpace(next) || next == cursor) break;
                 cursor = next;
             }
-            return Array.Empty<string>();
+            return null; // Not found in this source is not proof of deletion.
         }
 
-        private async Task<DouyinVideoInfoResponse> FetchAsync(
+        protected virtual async Task<DouyinVideoInfoResponse> FetchAsync(
             DouyinVideo video,
             DouyinCookie cookie,
             DouyinCollectCate category,

@@ -1056,7 +1056,7 @@ public class VideoTaskServiceTests
         Message = "全部 4 个候选媒体地址均返回 403。"
     };
 
-    private sealed class VideoTaskTestHost : IDisposable
+    internal sealed class VideoTaskTestHost : IDisposable
     {
         private readonly StubHttpClientFactory _clientFactory;
 

@@ -15,7 +15,7 @@ namespace dy.net.storage
             _openList = openList;
         }
 
-        public IMediaStorage Resolve(StorageType storageType) => storageType switch
+        public virtual IMediaStorage Resolve(StorageType storageType) => storageType switch
         {
             StorageType.WebDav => _webDav,
             StorageType.OpenList => _openList,

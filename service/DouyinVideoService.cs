@@ -13,6 +13,7 @@ namespace dy.net.service
 {
     public class DouyinVideoService
     {
+        private static readonly SemaphoreSlim ReplacementQueueGate = new(1, 1);
 
         private readonly ISqlSugarClient sqlSugarClient;
 
@@ -439,6 +440,13 @@ namespace dy.net.service
         /// <exception cref="IOException">文件操作失败时抛出（可根据业务调整处理方式）</exception>
         public async Task<bool> ReDownloadViedoAsync(ReDownViedoDto dto, bool forever = false)
         {
+            await ReplacementQueueGate.WaitAsync();
+            try { return await EnqueueReplacementAsync(dto, forever); }
+            finally { ReplacementQueueGate.Release(); }
+        }
+
+        private async Task<bool> EnqueueReplacementAsync(ReDownViedoDto dto, bool forever)
+        {
             // 1. 严格参数校验（避免无效流程）
             if (dto == null)
                 throw new ArgumentNullException(nameof(dto), "重新下载请求DTO不能为空");
@@ -486,9 +494,19 @@ namespace dy.net.service
 
             // 3. 构建重新下载记录（提前准备数据，避免事务内耗时操作）
             var reDownList = new List<DouyinReDownload>();
+            var activeJobs = await sqlSugarClient.Queryable<DouyinReDownload>().Where(x => x.Status == 0).ToListAsync();
+            var activeTasks = await sqlSugarClient.Queryable<VideoDownloadTask>()
+                .Where(x => x.Status == VideoTaskStatus.Queued || x.Status == VideoTaskStatus.Running
+                    || x.Status == VideoTaskStatus.WaitingForStorage || x.Status == VideoTaskStatus.WaitingForSource
+                    || x.Status == VideoTaskStatus.Paused || x.Status == VideoTaskStatus.Interrupted).ToListAsync();
+            var activeTaskIds = activeTasks.Select(x => x.Id).ToHashSet();
+            var pendingRecordIds = activeJobs.Where(x => string.IsNullOrWhiteSpace(x.TaskId) || activeTaskIds.Contains(x.TaskId))
+                .Select(x => x.VideoRecordId).ToHashSet();
+            var config = await sqlSugarClient.Queryable<AppConfig>().FirstAsync();
 
             foreach (var video in videos)
             {
+                if (pendingRecordIds.Contains(video.Id)) continue;
                 // 跳过无保存路径的视频（避免创建无效任务）
                 if (string.IsNullOrWhiteSpace(video.VideoSavePath))
                 {
@@ -506,7 +524,9 @@ namespace dy.net.service
                     ViedoId = video.AwemeId,
                     CookieId = video.CookieId,
                     VideoRecordId = video.Id,
-                    UpdateTime = DateTime.UtcNow
+                    UpdateTime = DateTime.UtcNow,
+                    OriginalVideoJson = JsonConvert.SerializeObject(video),
+                    ReplacementConfigJson = JsonConvert.SerializeObject(config ?? new AppConfig())
                 });
             }
 
@@ -514,7 +534,7 @@ namespace dy.net.service
             if (!reDownList.Any())
             {
                 Serilog.Log.Debug("无有效重新下载记录需要创建：VideoIds={0}", string.Join(",", videoIds));
-                return false;
+                return videos.Any(x => pendingRecordIds.Contains(x.Id));
             }
 
             try
@@ -533,8 +553,8 @@ namespace dy.net.service
                             _ => "本地"
                         };
                         var title = groups.Count == 1
-                            ? $"重新下载（{jobs.Count} 条）"
-                            : $"重新下载 · {storageLabel}（{jobs.Count} 条）";
+                            ? $"重新替换作品（{jobs.Count} 条）"
+                            : $"重新替换作品 · {storageLabel}（{jobs.Count} 条）";
                         var task = await _videoTasks.CreateTaskAsync(VideoTaskType.Redownload,
                             VideoTaskTrigger.UserAction, title, storageType: group.Key);
                         foreach (var job in jobs)

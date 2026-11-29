@@ -60,15 +60,15 @@
 
           <a-form-item class="form-item button-group-item">
             <a-space size="middle" class="button-group">
-              <!-- <a-button success @click="handleBatchShare" class="delete-button" v-if="isBatchMode" :disabled="selectedRowKeys.length === 0 || isSyncing">
+              <!-- <a-button success @click="handleBatchShare" class="delete-button" v-if="isBatchMode" :disabled="selectedRowKeys.length === 0 || isSyncing || replacementSubmitting">
                 <ShareAltOutlined />
                 批量分享
               </a-button> -->
-              <a-button danger @click="handleBatchSync" class="delete-button" v-if="isBatchMode" :disabled="selectedRowKeys.length === 0 || isSyncing">
+              <a-button @click="handleBatchSync" class="delete-button" v-if="isBatchMode" :disabled="selectedRowKeys.length === 0 || isSyncing || replacementSubmitting">
                 <SyncOutlined />
-                重新下载
+                重新替换
               </a-button>
-              <a-button danger @click="handleBatchDelete" class="delete-button" v-if="isBatchMode" :disabled="selectedRowKeys.length === 0 || isSyncing">
+              <a-button danger @click="handleBatchDelete" class="delete-button" v-if="isBatchMode" :disabled="selectedRowKeys.length === 0 || isSyncing || replacementSubmitting">
                 <close-outlined />
                 永久删除
               </a-button>
@@ -223,9 +223,9 @@
         </template>
         <template v-if="column.key === 'operation'">
           <a-space size="small">
-            <a-button type="link" @click="handleReDownload(record)" :disabled="isSyncing">
+            <a-button type="link" @click="handleReDownload(record)" :disabled="isSyncing || replacementSubmitting">
               <SyncOutlined />
-              重新同步
+              重新替换
             </a-button>
             <a-button type="link" @click="handleShare(record)" :disabled="!record.id">
               <ShareAltOutlined />
@@ -248,7 +248,7 @@
             <a-checkbox
               v-if="isBatchMode"
               :checked="selectedRowKeys.includes(record.id || '')"
-              :disabled="isSyncing"
+              :disabled="isSyncing || replacementSubmitting"
               @change="(event) => toggleMobileSelection(record.id, event.target.checked)"
             />
             <button class="mobile-record-title" type="button" @click="handleVideoClick(record)">
@@ -267,7 +267,7 @@
             <div><dt>存储路径</dt><dd class="path-value">{{ formatPathSeparator(record.videoSavePath) || '未记录' }}</dd></div>
           </dl>
           <div class="mobile-record-actions">
-            <a-button size="small" @click="handleReDownload(record)" :disabled="isSyncing"><SyncOutlined />重新同步</a-button>
+            <a-button size="small" @click="handleReDownload(record)" :disabled="isSyncing || replacementSubmitting"><SyncOutlined />重新替换</a-button>
             <a-button size="small" @click="handleShare(record)" :disabled="!record.id || record.onlyImgOrOnlyMp3"><ShareAltOutlined />分享</a-button>
             <a-button size="small" danger @click="handleDelete(record)" :disabled="!record.id"><DeleteOutlined />删除</a-button>
           </div>
@@ -310,6 +310,7 @@ const router = useRouter();
 // 类型定义
 type RangeValue = [Dayjs, Dayjs];
 interface DataItem {
+  shareKey?: string;
   id?: string; // 视频ID（后端返回的字段，用于拼接播放地址）
   videoTitle?: string; // 视频标题
   syncTimeStr?: string; // 同步时间
@@ -961,21 +962,20 @@ watch(
 );
 
 // -------------------------- 批量操作和操作列事件 --------------------------
-/** 批量删除事件 */
+/** 批量重新替换作品 */
 const handleBatchSync = () => {
   if (selectedRowKeys.value.length === 0) {
-    message.warning('请先选择要重新下载的视频');
+    message.warning('请先选择要重新替换的作品');
     return;
   }
 
   Modal.confirm({
-    title: '确认重新下载吗',
-    content: `您确定要重新下载选中的 ${selectedRowKeys.value.length} 条视频数据吗？`,
-    okText: '确认重新下载',
+    title: '确认重新替换吗',
+    content: `将重新获取选中的 ${selectedRowKeys.value.length} 条作品。新版本验证成功后才替换；原作品不可访问或下载失败时保留现有版本。`,
+    okText: '重新替换',
     cancelText: '取消',
-    okType: 'danger',
     onOk: async () => {
-      reDownload({ ids: selectedRowKeys.value });
+      await reDownload({ ids: [...selectedRowKeys.value] });
     },
   });
 };
@@ -1068,32 +1068,20 @@ const onDeleteVideoClose = () => {
   selectedExclusionIds.value = [];
 };
 
-const reDownload = (param: object) => {
+const replacementSubmitting = ref(false);
+const reDownload = async (param: object) => {
+  if (replacementSubmitting.value) return;
+  replacementSubmitting.value = true;
   try {
-    loading.value = true;
-    console.log('执行批量删除，选中ID：', selectedRowKeys.value);
-
-    useApiStore()
-      .ReDownViedos(param)
-      .then((res) => {
-        loading.value = false;
-        if (res.code === 0) {
-          message.success('删除成功，下次任务执行时会重新下载');
-          // 刷新数据并清空选中状态
-          GetRecords();
-          selectedRowKeys.value = [];
-        } else {
-          message.warning(res.message || '获取数据失败');
-        }
-      })
-      .catch((error) => {
-        loading.value = false;
-      });
-  } catch (error) {
-    console.error('批量删除失败：', error);
-    message.error('删除失败，请稍后重试');
+    const res = await useApiStore().ReDownViedos(param);
+    if (res.code !== 0) throw new Error(res.message || '替换任务提交失败');
+    message.success('替换任务已提交，可在任务中心查看进度。新版本验证成功前保留原作品。');
+    selectedRowKeys.value = [];
+    await GetRecords();
+  } catch (error: any) {
+    message.error(error?.message || '替换任务提交失败，请稍后重试');
   } finally {
-    loading.value = false;
+    replacementSubmitting.value = false;
   }
 };
 
@@ -1126,22 +1114,13 @@ const deleteBatch = (param: object) => {
   }
 };
 
-/** 重新下载事件 */
+/** 重新替换事件 */
 const handleReDownload = (record: DataItem) => {
   if (!record.id) {
-    message.warning('视频ID不存在，无法重新下载');
+    message.warning('作品记录不存在，无法重新替换');
     return;
   }
-
-  try {
-    loading.value = true;
-    const _ids = [record.id];
-    reDownload({ ids: _ids });
-  } catch (error) {
-    console.error('重新下载失败：', error);
-    message.error('重新下载失败，请稍后重试');
-    loading.value = false;
-  }
+  return reDownload({ ids: [record.id] });
 };
 
 const handleBatchShare = () => {
@@ -1152,7 +1131,7 @@ const handleBatchShare = () => {
     const currentDomain = window.location.origin;
     let shareUrl = '';
     matchedItems.forEach((record) => {
-      let k = CryptoJS.MD5(record.fileHash + record.authorId).toString();
+      const k = record.shareKey || CryptoJS.MD5((record.fileHash ?? '') + (record.authorId ?? '')).toString();
       shareUrl += `${currentDomain}/share/${record.id}/${k}
       `;
     });
@@ -1217,7 +1196,7 @@ const handleShare = (record: DataItem) => {
     const currentDomain = window.location.origin;
     // console.log('执行分享操作，视频ID：', record.id, '视频标题：', record.videoTitle);
     // 生成分享链接
-    let k = CryptoJS.MD5(record.fileHash + record.authorId).toString();
+    const k = record.shareKey || CryptoJS.MD5((record.fileHash ?? '') + (record.authorId ?? '')).toString();
     const shareUrl = `${currentDomain}/share/${record.id}/${k}`;
     copyToClipboard(shareUrl, '分享链接已复制到剪贴板！');
   } catch (error) {

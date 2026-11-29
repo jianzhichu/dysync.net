@@ -1134,6 +1134,8 @@ namespace dy.net.model.response
 
     public class Video
     {
+        [JsonProperty("play_addr")]
+        public PlayAddr PlayAddr { get; set; }
         //[JsonProperty("audio")]
         //public Audio Audio { get; set; }
 

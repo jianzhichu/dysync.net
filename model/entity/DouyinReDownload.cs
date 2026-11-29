@@ -42,5 +42,13 @@ namespace dy.net.model.entity
         public string TaskId { get; set; }
         [SugarColumn(Length = 50, IsNullable = true)]
         public string TaskItemId { get; set; }
+
+        // Nullable for queues created by older versions. Old media is never overwritten.
+        [SugarColumn(ColumnDataType = "TEXT", Length = -1, IsNullable = true)]
+        public string OriginalVideoJson { get; set; }
+        [SugarColumn(ColumnDataType = "TEXT", Length = -1, IsNullable = true)]
+        public string ReplacementConfigJson { get; set; }
+        [SugarColumn(ColumnDataType = "TEXT", Length = -1, IsNullable = true)]
+        public string ReplacementJson { get; set; }
     }
 }

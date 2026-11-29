@@ -119,6 +119,10 @@ namespace dy.net.model.entity
         [SugarColumn(Length = 200, IsNullable = true)]
         public string FileHash { get; set; }
 
+        /// <summary>Stable public share credential, frozen before replacing the media hash.</summary>
+        [SugarColumn(Length = 64, IsNullable = true)]
+        public string ShareKey { get; set; }
+
         /// <summary>
         /// 文件大小(字节)
         /// </summary>

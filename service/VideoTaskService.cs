@@ -732,9 +732,10 @@ namespace dy.net.service
                 item.UpdatedAt = DateTime.Now;
             }
             await _db.Updateable(retryable).ExecuteCommandAsync();
+            var retryableItemIds = retryable.Select(x => x.Id).ToList();
             await _db.Updateable<DouyinReDownload>()
                 .SetColumns(x => new DouyinReDownload { Status = 0, ErrorMessage = null, UpdateTime = DateTime.UtcNow })
-                .Where(x => x.TaskId == id && x.Status == 2).ExecuteCommandAsync();
+                .Where(x => x.TaskId == id && x.Status == 2 && retryableItemIds.Contains(x.TaskItemId)).ExecuteCommandAsync();
             task.Status = VideoTaskStatus.Queued;
             task.CompletedAt = null;
             task.ErrorMessage = null;
@@ -802,6 +803,11 @@ namespace dy.net.service
                 await ExecuteMigrationActionAsync(id, action, cancellationToken);
                 return;
             }
+            if (type == VideoTaskType.Redownload)
+            {
+                await ChangeReplacementTaskAsync(id, action, cancellationToken);
+                return;
+            }
             if (type != VideoTaskType.StorageMaintenance)
                 throw new InvalidOperationException("普通下载任务仅支持失败重试。");
             switch ((action ?? string.Empty).ToLowerInvariant())
@@ -813,6 +819,43 @@ namespace dy.net.service
                     throw new InvalidOperationException("清理前必须刷新目录状态并提交确认令牌。");
                 default: throw new InvalidOperationException("不支持的任务操作。");
             }
+        }
+
+        private async Task ChangeReplacementTaskAsync(string id, string action, CancellationToken token)
+        {
+            token.ThrowIfCancellationRequested();
+            var transaction = await _db.Ado.UseTranAsync(async () =>
+            {
+                var task = await RequireTaskAsync(id);
+                if (task.Type != VideoTaskType.Redownload) throw new InvalidOperationException("任务类型不匹配。");
+                if (!ReplacementActions(task).Contains(action)) throw new InvalidOperationException("当前任务不能执行此操作。");
+                var now = DateTime.Now;
+                task.Status = action switch
+                {
+                    "pause" => VideoTaskStatus.Paused,
+                    "resume" => VideoTaskStatus.Queued,
+                    "cancel" => VideoTaskStatus.Cancelled,
+                    _ => throw new InvalidOperationException("不支持的替换任务操作。")
+                };
+                task.UpdatedAt = now;
+                task.CompletedAt = action == "cancel" ? now : null;
+                task.ErrorMessage = action == "cancel" ? "未完成的替换已取消，原版本保留；已成功替换的作品不会自动回滚。" : null;
+                await _db.Updateable(task).ExecuteCommandAsync();
+                if (action == "cancel")
+                {
+                    await _db.Updateable<DouyinReDownload>().SetColumns(x => new DouyinReDownload
+                    { Status = 2, ErrorMessage = "替换已取消，原版本保留。", UpdateTime = DateTime.UtcNow })
+                        .Where(x => x.TaskId == id && x.Status == 0).ExecuteCommandAsync();
+                    await _db.Updateable<VideoDownloadTaskItem>().SetColumns(x => new VideoDownloadTaskItem
+                    { Stage = VideoTaskItemStage.Cancelled, ErrorMessage = "未替换，原版本已保留。", UpdatedAt = now, CompletedAt = now })
+                        .Where(x => x.TaskId == id && (x.Stage == VideoTaskItemStage.Pending
+                            || x.Stage == VideoTaskItemStage.Downloading || x.Stage == VideoTaskItemStage.Verifying
+                            || x.Stage == VideoTaskItemStage.Committing || x.Stage == VideoTaskItemStage.WaitingForSource
+                            || x.Stage == VideoTaskItemStage.WaitingForStorage)).ExecuteCommandAsync();
+                }
+            });
+            if (!transaction.IsSuccess) throw new InvalidOperationException("替换任务操作失败。", transaction.ErrorException);
+            await RefreshCountsAsync(id);
         }
 
         public async Task RecoverInterruptedAsync()
@@ -834,6 +877,14 @@ namespace dy.net.service
                 .Where(x => x.Status == VideoTaskStatus.Running).ToListAsync();
             foreach (var task in active)
             {
+                if (task.Type == VideoTaskType.Redownload && !await _db.Queryable<DouyinReDownload>()
+                    .Where(x => x.TaskId == task.Id && x.Status == 0).AnyAsync())
+                {
+                    // Replacement commits its pointer, journal and item together. A crash before
+                    // the parent's counters are refreshed must not turn that success into failure.
+                    await CompleteTaskAsync(task.Id);
+                    continue;
+                }
                 var items = await _db.Queryable<VideoDownloadTaskItem>().Where(x => x.TaskId == task.Id
                     && (x.Stage == VideoTaskItemStage.Pending || x.Stage == VideoTaskItemStage.Downloading
                         || x.Stage == VideoTaskItemStage.Verifying || x.Stage == VideoTaskItemStage.Committing)).ToListAsync();
@@ -953,7 +1004,8 @@ namespace dy.net.service
                     || x.Stage == VideoTaskItemStage.SucceededWithWarnings || x.Stage == VideoTaskItemStage.Skipped))
                 || (x.CompletedAt < failedBefore && x.Stage == VideoTaskItemStage.Failed)).ExecuteCommandAsync();
             await _db.Deleteable<DouyinReDownload>().Where(x =>
-                (x.Status == 1 && x.UpdateTime < successBefore) || (x.Status == 2 && x.UpdateTime < failedBefore)).ExecuteCommandAsync();
+                x.OriginalVideoJson == null && ((x.Status == 1 && x.UpdateTime < successBefore)
+                    || (x.Status == 2 && x.UpdateTime < failedBefore))).ExecuteCommandAsync();
             var finalMigrationIds = await _db.Queryable<StorageMigrationTask>()
                 .Where(x => (x.Status == StorageMigrationTaskStatus.Cleaned || x.Status == StorageMigrationTaskStatus.RolledBack)
                     && x.UpdatedAt < failedBefore).Select(x => x.Id).ToListAsync();
@@ -1262,8 +1314,17 @@ namespace dy.net.service
             CreatedAt = task.CreatedAt,
             UpdatedAt = task.UpdatedAt,
             CompletedAt = task.CompletedAt,
-            AvailableActions = task.FailedCount > 0 ? new List<string> { "retry-failed" } : new List<string>()
+            AvailableActions = task.Type == VideoTaskType.Redownload ? ReplacementActions(task)
+                : task.FailedCount > 0 ? new List<string> { "retry-failed" } : new List<string>()
         };
+
+        private static List<string> ReplacementActions(VideoDownloadTask task)
+        {
+            if (task.Status == VideoTaskStatus.Paused) return new() { "resume", "cancel" };
+            if (task.Status is VideoTaskStatus.Queued or VideoTaskStatus.Running or VideoTaskStatus.WaitingForStorage
+                or VideoTaskStatus.WaitingForSource or VideoTaskStatus.Interrupted) return new() { "pause", "cancel" };
+            return task.FailedCount > 0 ? new() { "retry-failed" } : new();
+        }
 
         private static UnifiedVideoTaskDto ToDto(StorageMigrationTask task)
         {
@@ -1543,7 +1604,7 @@ namespace dy.net.service
         private static string TaskTypeText(VideoTaskType type) => type switch
         {
             VideoTaskType.Sync => "视频同步",
-            VideoTaskType.Redownload => "重新下载",
+            VideoTaskType.Redownload => "重新替换",
             VideoTaskType.ExclusionRestore => "取消排除恢复",
             VideoTaskType.StorageMigration => "存储迁移",
             VideoTaskType.StorageMaintenance => "存储维护",

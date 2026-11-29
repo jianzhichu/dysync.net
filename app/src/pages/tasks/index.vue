@@ -4,7 +4,7 @@
       <div class="task-hero__content">
         <div>
           <h2>任务中心</h2>
-          <p>查看同步、重新下载、恢复、迁移和存储维护的真实结果。进度按条目阶段和数量展示。</p>
+          <p>查看同步、重新替换、恢复、迁移和存储维护的真实结果。进度按条目阶段和数量展示。</p>
         </div>
         <div class="task-actions">
           <a-button :loading="startingSync" @click="startSync"><SyncOutlined />立即同步</a-button>
@@ -355,7 +355,7 @@ const filters = reactive<any>({ type: undefined, status: undefined, keyword: '',
 const itemFilters = reactive<any>({ stage: undefined, errorType: undefined, keyword: '', includeSkipped: false, pageIndex: 1, pageSize: 20 });
 
 const taskTypeOptions = [
-  { value: 0, label: '同步' }, { value: 1, label: '重新下载' },
+  { value: 0, label: '同步' }, { value: 1, label: '重新替换' },
   { value: 2, label: '取消排除恢复' }, { value: 3, label: '存储迁移' },
   { value: 4, label: '存储维护' },
 ];
@@ -406,7 +406,7 @@ const successCountLabel = (task: TaskRow) => task.type === 4 ? '安全项' : '�
 const skippedCountLabel = (task: TaskRow) => task.type === 4 ? '已保留' : '跳过';
 const removedCountLabel = (task: TaskRow) => task.type === 4 ? '已删空目录' : '已删记录';
 const canRetryTask = (task: TaskRow) => (task.availableActions || []).includes('retry-failed');
-const taskActions = (task: TaskRow) => task.type === 3 || task.type === 4
+const taskActions = (task: TaskRow) => task.type === 1 || task.type === 3 || task.type === 4
   ? (task.availableActions || []).filter(x => x !== 'retry-failed') : [];
 const actionText = (action: string) => ({ pause: '暂停', resume: '恢复', cancel: '取消', cleanup: '清理旧文件', rollback: '整批回滚', archive: '隐藏历史', 'confirm-cleanup': '确认清理空目录' } as Record<string, string>)[action] || action;
 
@@ -537,7 +537,8 @@ const runTaskAction = (task: TaskRow, action: string) => {
   const content = action === 'cleanup' ? '仅清理迁移成功项的旧本地文件；清理后不能回滚，失败项会保留。'
     : action === 'rollback' ? '将验证旧主媒体、恢复数据库并删除任务独占的远端文件。'
       : action === 'archive' ? '仅从任务中心隐藏该迁移历史，不删除视频记录、文件或迁移条目。'
-        : task.type === 4 ? '取消后已检查和已保留的目录状态不会丢失，可以稍后恢复任务。'
+        : task.type === 1 ? '取消尚未完成的替换并保留原版本；已成功替换的作品不会自动回滚。'
+          : task.type === 4 ? '取消后已检查和已保留的目录状态不会丢失，可以稍后恢复任务。'
           : '已成功的迁移项不会自动回滚。';
   Modal.confirm({ title: `确认${actionText(action)}？`, content, onOk: execute });
 };
