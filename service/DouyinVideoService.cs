@@ -31,6 +31,9 @@ namespace dy.net.service
         }
 
 
+        public Task<int> QueueAutomaticAudioExportsAsync(DouyinCollectCate category, IEnumerable<string> awemeIds)
+            => AudioExportQueue.EnqueueAutomaticAsync(sqlSugarClient, category, awemeIds);
+
         public async Task<bool> DeleteById(string Id)
         {
             return await WithVideoMutationLockAsync(async () =>

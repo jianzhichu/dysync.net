@@ -1,7 +1,7 @@
 <template>
   <a-modal :visible="visible" title="导出音频" ok-text="确认导出" cancel-text="取消" :confirm-loading="submitting || checking" :closable="!submitting" :mask-closable="!submitting" :cancel-button-props="{ disabled: submitting }" @cancel="emit('update:visible', false)" @ok="submit">
     <p>{{ title || '所选视频' }}</p>
-    <a-alert v-if="history.length" type="warning" show-icon message="该视频已有导出记录" description="确认后重新导出。同一视频、同一格式会替换原文件，改名后也会清理旧文件；不同格式分别保留。" style="margin-bottom: 16px" />
+    <a-alert v-if="history.length" type="warning" show-icon message="该视频已有导出记录" :description="exportId ? '确认后覆盖当前记录。新音频导出成功后替换旧文件，改名或更换格式也不会新增记录；原视频保留。' : '同一视频、同一格式直接覆盖原记录；新音频导出成功后替换旧文件，原视频保留。'" style="margin-bottom: 16px" />
     <a-alert v-if="checkError" type="error" :message="checkError" style="margin-bottom: 16px" />
     <div class="audio-export-name">
       <label for="audio-export-file-name">文件名称（可选）</label>
@@ -19,7 +19,7 @@ import { ref, watch } from 'vue';
 import { message } from 'ant-design-vue';
 import { audioExportHistory, createAudioExport } from '@/utils/audioExport';
 import type { AudioExportRecord } from '@/utils/audioExport';
-const props = defineProps<{ visible: boolean; videoId?: string; title?: string; initialFormat?: string; initialFileName?: string }>();
+const props = defineProps<{ visible: boolean; videoId?: string; exportId?: string; title?: string; initialFormat?: string; initialFileName?: string }>();
 const emit = defineEmits(['update:visible', 'submitted']);
 const fileName = ref('');
 const format = ref('m4a'), submitting = ref(false), checking = ref(false), checkError = ref('');
@@ -40,7 +40,7 @@ async function submit() {
   if (!props.videoId || submitting.value || checking.value || checkError.value) return;
   submitting.value = true;
   try {
-    await createAudioExport(props.videoId, format.value, history.value.length > 0, fileName.value);
+    await createAudioExport(props.videoId, format.value, history.value.length > 0, fileName.value, props.exportId);
     emit('update:visible', false); emit('submitted');
     message.success('已加入导出任务，请到“音频导出”查看');
   } catch (error: any) { message.error(error?.message || '创建导出任务失败'); }

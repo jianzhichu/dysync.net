@@ -58,7 +58,7 @@
         <a-descriptions-item v-if="detailRecord.error" label="失败原因"><span class="audio-detail-error">{{ detailRecord.error }}</span></a-descriptions-item>
       </a-descriptions>
     </a-modal>
-    <AudioExportModal v-model:visible="exportVisible" :video-id="selected?.videoId" :title="selected?.videoTitle" :initial-format="selected?.format" :initial-file-name="selected?.fileName" @submitted="search" />
+    <AudioExportModal v-model:visible="exportVisible" :video-id="selected?.videoId" :export-id="selected?.id" :title="selected?.videoTitle" :initial-format="selected?.format" :initial-file-name="selected?.fileName" @submitted="search" />
   </div>
 </template>
 <script setup lang="ts">

@@ -14,8 +14,8 @@ export interface AudioExportRecord {
   fileSize: number;
   error?: string;
 }
-export const createAudioExport = (videoId: string, format: string, overwrite = false, fileName = '') =>
-  http.request<AudioExportRecord, Response<AudioExportRecord>>('/api/audio-exports', 'post_json', { videoId, format, overwrite, fileName });
+export const createAudioExport = (videoId: string, format: string, overwrite = false, fileName = '', exportId?: string) =>
+  http.request<AudioExportRecord, Response<AudioExportRecord>>('/api/audio-exports', 'post_json', { videoId, format, overwrite, fileName, exportId });
 export const audioExportHistory = (videoId: string) =>
   http.request<any, Response<AudioExportRecord[]>>('/api/audio-exports/video/' + encodeURIComponent(videoId), 'get');
 export const listAudioExports = (page: number, pageSize: number, filters: Record<string, string> = {}) =>

@@ -810,6 +810,11 @@ namespace dy.net.job
                         {
                             var (videos, count) = await ProcessVideoList(0, cookie, data, config, cate: cate, completePage: true);
                             var saved = videos.Count == 0 || await SaveVideos(cookie, videos) == videos.Count;
+                            if (saved)
+                            {
+                                var queued = await douyinVideoService.QueueAutomaticAudioExportsAsync(cate, data.AwemeList.Select(x => x.AwemeId));
+                                if (queued > 0) Log.Information("[{CategoryName}]自动创建 {Count} 个音频导出任务，保留原视频", cate.Name, queued);
+                            }
                             return new CategoryIncrementalSync.PageResult(saved && !pageHadDownloadFailures, saved ? count : 0);
                         },
                         () => douyinCollectCateService.SaveSyncProgressAsync(cate), GetNextCursor,
@@ -1085,7 +1090,7 @@ namespace dy.net.job
                             if (!string.IsNullOrEmpty(dynamicVideo.DynamicVideos))
                             {
                                 var dynamicVideos = JsonConvert.DeserializeObject<List<DouyinMergeVideoDto>>(dynamicVideo.DynamicVideos);
-                                Log.Information($"[{cookie.UserName}][{VideoType.GetDesc()}]-动态视频[{item.Desc}]，下载成功 ,共{dynamicVideos?.Count}个视频...");
+                                Log.Information($"{GetDownloadLogPrefix(cookie, item, cate)}-动态视频[{item.Desc}]，下载成功 ,共{dynamicVideos?.Count}个视频...");
                                 if (dynamicVideos != null && dynamicVideos.Count > 0)
                                 {
 
@@ -1137,7 +1142,7 @@ namespace dy.net.job
                         }
                         else
                         {
-                            Log.Information($"[{cookie.UserName}][{VideoType.GetDesc()}]-动态视频[{item.Desc}]，下载失败...");
+                            Log.Information($"{GetDownloadLogPrefix(cookie, item, cate)}-动态视频[{item.Desc}]，下载失败...");
                         }
                     }
                     else
@@ -1327,7 +1332,7 @@ namespace dy.net.job
                 return null;
             }
 
-            Log.Information($"[{cookie.UserName}][{VideoType.GetDesc()}][{item?.Author?.Nickname ?? ""}]-视频[{DouyinFileNameHelper.SanitizeLinuxFileName(item.Desc, item.AwemeId)}]开始下载...");
+            Log.Information($"{GetDownloadLogPrefix(cookie, item, cate)}-视频[{DouyinFileNameHelper.SanitizeLinuxFileName(item.Desc, item.AwemeId)}]开始下载...");
             // 随机延迟
             await Task.Delay(_random.Next(1, 4) * 1000);
 
@@ -1335,7 +1340,7 @@ namespace dy.net.job
             var (Success, _) = await douyinHttpClientService.DownloadAsync(videoUrl, savePath, cookie.Cookies);
             if (!Success)
             {
-                Log.Error($"[{cookie.UserName}][{VideoType.GetDesc()}][{item?.Author?.Nickname ?? ""}]-视频[{DouyinFileNameHelper.SanitizeLinuxFileName(item.Desc, item.AwemeId)}]下载失败!!!");
+                Log.Error($"{GetDownloadLogPrefix(cookie, item, cate)}-视频[{DouyinFileNameHelper.SanitizeLinuxFileName(item.Desc, item.AwemeId)}]下载失败!!!");
 
                 (bool flowControl, DouyinVideo value) = await SwitchOtherUrlAddressDown(cookie, item, videoUrl, savePath);
                 if (!flowControl)
@@ -1345,7 +1350,7 @@ namespace dy.net.job
             }
             else
             {
-                Log.Information($"[{cookie.UserName}][{VideoType.GetDesc()}][{item?.Author?.Nickname ?? ""}]-视频[{DouyinFileNameHelper.SanitizeLinuxFileName(item.Desc, item.AwemeId)}]下载完成.");
+                Log.Information($"{GetDownloadLogPrefix(cookie, item, cate)}-视频[{DouyinFileNameHelper.SanitizeLinuxFileName(item.Desc, item.AwemeId)}]下载完成.");
             }
             // 下载视频封面
             var coverSavePath = await DownVideoCover(item, savePath, cookie, cate, config);
@@ -1425,7 +1430,7 @@ namespace dy.net.job
             // 拼接视频保存路径
             var savePath = Path.Combine(saveFolder, fileName);
 
-            Log.Information($"[{cookie.UserName}][{VideoType.GetDesc()}]-动态视频[{DouyinFileNameHelper.SanitizeLinuxFileName(item.Desc, item.AwemeId)}]开始下载...");
+            Log.Information($"{GetDownloadLogPrefix(cookie, item, cate)}-动态视频[{DouyinFileNameHelper.SanitizeLinuxFileName(item.Desc, item.AwemeId)}]开始下载...");
             // 随机延迟
             int i = 1;
 
@@ -1447,12 +1452,12 @@ namespace dy.net.job
                 var (Success, ActualSavePath) = await douyinHttpClientService.DownloadAsync(dynamicUrl.Path, dynamicSavePath, cookie.Cookies);
                 if (!Success)
                 {
-                    Log.Error($"[{cookie.UserName}][{VideoType.GetDesc()}][{item?.Author?.Nickname ?? ""}]-动态视频[{dynamicSavePath}]-00{i},下载失败!!!");
+                    Log.Error($"{GetDownloadLogPrefix(cookie, item, cate)}-动态视频[{dynamicSavePath}]-00{i},下载失败!!!");
                 }
                 else
                 {
                     dynamicSavePaths.Add(v);
-                    Log.Information($"[{cookie.UserName}][{VideoType.GetDesc()}][{item?.Author?.Nickname ?? ""}]-动态视频[{dynamicSavePath}]-00{i},下载完成.");
+                    Log.Information($"{GetDownloadLogPrefix(cookie, item, cate)}-动态视频[{dynamicSavePath}]-00{i},下载完成.");
                 }
                 await Task.Delay(_random.Next(2, 10) * 1000);
             }
@@ -1701,6 +1706,13 @@ namespace dy.net.job
         /// <param name="cookie"></param>
         /// <param name="videos">要保存的视频实体列表</param>
         /// <returns>保存成功的视频数量</returns>
+        private string GetDownloadLogPrefix(DouyinCookie cookie, Aweme item, DouyinCollectCate cate)
+        {
+            var category = VideoType == VideoTypeEnum.dy_custom_collect && cate != null
+                ? $"[收藏夹：{cate.Name}]" : string.Empty;
+            return $"[{cookie.UserName}][{VideoType.GetDesc()}]{category}[作者：{item?.Author?.Nickname ?? ""}]";
+        }
+
         protected async Task<int> SaveVideos(DouyinCookie cookie, List<DouyinVideo> videos)
         {
             if (!videos.Any()) return 0;

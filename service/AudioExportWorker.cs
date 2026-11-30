@@ -125,20 +125,22 @@ public class AudioExportWorker : BackgroundService
             .Where(x => x.VideoId == task.VideoId && x.Format == task.Format && x.Id != task.Id && x.Status == "completed")
             .ToListAsync();
         var comparer = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
-        var paths = previous.Select(GetOutputPath).Select(Path.GetFullPath).Distinct(comparer);
+        var paths = previous.Select(GetOutputPath).Append(task.PreviousOutputPath)
+            .Where(x => !string.IsNullOrWhiteSpace(x)).Select(Path.GetFullPath).Distinct(comparer);
         foreach (var path in paths)
         {
             if (comparer.Equals(path, output)) continue;
             // A custom filename can also be referenced by another video's export.
             var shared = await db.Queryable<AudioExport>()
-                .Where(x => x.OutputPath == path && (x.VideoId != task.VideoId || x.Format != task.Format)).AnyAsync();
+                .Where(x => x.Id != task.Id && (x.OutputPath == path || x.PreviousOutputPath == path)
+                    && (x.VideoId != task.VideoId || x.Format != task.Format)).AnyAsync();
             if (!shared) File.Delete(path);
         }
-        // Earlier records continue to download the replacement instead of pointing at deleted files.
-        await db.Updateable<AudioExport>()
-            .SetColumns(x => new AudioExport { OutputPath = task.OutputPath, FileName = task.FileName, FileSize = task.FileSize })
+        // Successful replacement collapses legacy duplicate records instead of renaming their history.
+        await db.Deleteable<AudioExport>()
             .Where(x => x.VideoId == task.VideoId && x.Format == task.Format && x.Id != task.Id && x.Status == "completed")
             .ExecuteCommandAsync();
+        task.PreviousOutputPath = null;
     }
     private string GetTemporaryPath(AudioExport task) => GetOutputPath(task) + ".part." + task.Format;
 

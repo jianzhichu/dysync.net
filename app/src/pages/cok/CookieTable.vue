@@ -365,6 +365,7 @@ interface DrawerItem {
   name: string;
   saveFolder: string;
   sync: boolean;
+  autoExportAudio: boolean;
   coverUrl: string;
   cookieId: string;
   xId: string;
@@ -460,7 +461,7 @@ const loadDrawerData = () => {
     })
     .then((res) => {
       if (res.code === 0) {
-        const newData = res.data.data || [];
+        const newData = (res.data.data || []).map((item: DrawerItem) => ({ ...item, autoExportAudio: item.autoExportAudio === true }));
         drawerDataList.value = [...drawerDataList.value, ...newData];
 
         drawerPagination.total = res.data.total || 0;
@@ -707,6 +708,11 @@ const saveDrawerData = () => {
             <label class="drawer-label">同步：</label>
             <a-switch :checked="item.sync" @change="() => toggleDrawerItemSync(item, index)" size="small" />
           </div>
+          <div v-if="drawerType === 'collect'" class="grid-item horizontal-item">
+            <a-tooltip title="开启收藏夹同步后，下载完成自动导出 M4A 音频，保留原视频">
+              <a-checkbox v-model:checked="item.autoExportAudio" class="auto-export-audio-checkbox">自动导出音频</a-checkbox>
+            </a-tooltip>
+          </div>
         </a-card-grid>
       </a-card>
 
@@ -893,13 +899,31 @@ const saveDrawerData = () => {
   color: rgba(0, 0, 0, 0.6);
 }
 
-:deep(.drawer-card-grid .horizontal-item span) {
+:deep(.drawer-card-grid .horizontal-item > span) {
   flex: 1;
   font-size: 12px;
   color: rgba(0, 0, 0, 0.88);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+:deep(.drawer-card-grid .auto-export-audio-checkbox) {
+  display: inline-flex;
+  align-items: center;
+  width: auto;
+  max-width: 100%;
+  gap: 6px;
+  margin: 0;
+  font-size: 12px;
+}
+:deep(.drawer-card-grid .auto-export-audio-checkbox > span) {
+  flex: none;
+  white-space: nowrap;
+  overflow: visible;
+  text-overflow: clip;
+}
+:deep(.drawer-card-grid .auto-export-audio-checkbox > span:last-child) {
+  padding: 0;
 }
 :deep(.drawer-card-grid .horizontal-item .save-path-input) {
   flex: 1;

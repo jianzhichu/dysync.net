@@ -13,13 +13,14 @@ namespace dy.net.Controllers;
 [Route("api/audio-exports")]
 public class AudioExportsController : ControllerBase
 {
-    private static readonly SemaphoreSlim CreateGate = new(1, 1);
+    private static readonly SemaphoreSlim CreateGate = AudioExportQueue.CreateGate;
     private readonly ISqlSugarClient db;
     private readonly AudioExportWorker worker;
     public AudioExportsController(ISqlSugarClient db, AudioExportWorker worker) { this.db = db; this.worker = worker; }
     public class CreateRequest
     {
         public string VideoId { get; set; }
+        public string ExportId { get; set; }
         public string Format { get; set; }
         public string FileName { get; set; }
         public bool Overwrite { get; set; }
@@ -42,16 +43,24 @@ public class AudioExportsController : ControllerBase
             if (existing.Count > 0 && !request.Overwrite)
                 return ApiResult.Fail("该视频已有导出记录，请确认重新导出后再提交");
 
+            var previous = !string.IsNullOrWhiteSpace(request.ExportId)
+                ? existing.FirstOrDefault(x => x.Id == request.ExportId)
+                : existing.Where(x => x.Format == format).OrderByDescending(x => x.CreatedAt).FirstOrDefault();
+            if (!string.IsNullOrWhiteSpace(request.ExportId) && previous == null)
+                return ApiResult.Fail("原导出记录不存在，请刷新列表后重试");
+
             var task = new AudioExport
             {
-                Id = Guid.NewGuid().ToString("N"), VideoId = video.Id, VideoTitle = video.VideoTitle, Author = video.Author,
+                Id = previous?.Id ?? Guid.NewGuid().ToString("N"), VideoId = video.Id, VideoTitle = video.VideoTitle, Author = video.Author,
+                PreviousOutputPath = previous == null ? null : previous.PreviousOutputPath ?? worker.GetOutputPath(previous),
                 Format = format, FileName = AudioExportFileName.Create(request.FileName, video.VideoSavePath, video.VideoTitle, format), Status = "queued", CreatedAt = DateTime.Now
             };
             var config = worker.IsFpk ? await db.Queryable<AppConfig>().FirstAsync() : null;
             try { task.OutputPath = worker.ResolveOutputPath(task, config?.AudioExportPath); }
             catch (Exception ex) when (ex is ArgumentException || ex is InvalidOperationException || ex is NotSupportedException)
             { return ApiResult.Fail("音频导出路径无效，请填写有效的绝对路径或检查默认导出目录"); }
-            await db.Insertable(task).ExecuteCommandAsync();
+            if (previous == null) await db.Insertable(task).ExecuteCommandAsync();
+            else await db.Updateable(task).ExecuteCommandAsync();
             return ApiResult.Success(task);
         }
         finally { CreateGate.Release(); }

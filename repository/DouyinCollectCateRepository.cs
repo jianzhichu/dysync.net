@@ -53,13 +53,14 @@ namespace dy.net.repository
                 if (dtoDict.TryGetValue(item.Id, out var dtocate))
                 {
                     item.Sync = dtocate.Sync;
+                    item.AutoExportAudio = item.CateType == VideoTypeEnum.dy_custom_collect && dtocate.AutoExportAudio;
                     item.SaveFolder = string.IsNullOrWhiteSpace(dtocate.SaveFolder) ? DouyinFileNameHelper.SanitizeLinuxFileName(item.Name, item.Id, true) : dtocate.SaveFolder;
                     item.UpdateTime = DateTime.Now;
                 }
             });
 
             // 4. 执行更新并返回结果
-            return await Db.Updateable(cates).UpdateColumns(x => new { x.Sync, x.SaveFolder, x.UpdateTime }).ExecuteCommandAsync() > 0;
+            return await Db.Updateable(cates).UpdateColumns(x => new { x.Sync, x.SaveFolder, x.AutoExportAudio, x.UpdateTime }).ExecuteCommandAsync() > 0;
         }
 
         public Task<int> TouchSyncScanAsync(string id) => Db.Updateable<DouyinCollectCate>().SetColumns(x => x.SyncLastScannedAt == DateTime.UtcNow).Where(x => x.Id == id).ExecuteCommandAsync();
@@ -139,7 +140,7 @@ namespace dy.net.repository
                 if (toUpdateCates.Any())
                 {
                     updateCount = await Db.Updateable(toUpdateCates)
-                        .IgnoreColumns(x => new { x.Sync, x.CreateTime, x.CookieId, x.SyncBoundaryAwemeId, x.SyncHeadCursor, x.SyncPendingBoundaryAwemeId, x.SyncHistoryCursor, x.SyncHistoryComplete, x.SyncLastScannedAt })
+                        .IgnoreColumns(x => new { x.Sync, x.AutoExportAudio, x.CreateTime, x.CookieId, x.SyncBoundaryAwemeId, x.SyncHeadCursor, x.SyncPendingBoundaryAwemeId, x.SyncHistoryCursor, x.SyncHistoryComplete, x.SyncLastScannedAt })
                         .IgnoreNullColumns() // 忽略空值字段
                         .ExecuteCommandAsync();
                 }

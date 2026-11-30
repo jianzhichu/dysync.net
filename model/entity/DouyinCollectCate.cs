@@ -47,6 +47,9 @@ namespace dy.net.model.entity
         /// </summary>
         public bool Sync { get; set; }
 
+        /// <summary>下载后自动导出音频，仅自定义收藏夹生效，默认关闭。</summary>
+        public bool AutoExportAudio { get; set; }
+
         /// <summary>
         /// 收藏夹类型（5：自定义收藏夹，6：合集，7：短剧）
         /// </summary>

@@ -10,6 +10,25 @@ namespace dy.net.tests.Integration;
 public class CategorySyncProgressTests : SqliteTestBase
 {
     [Fact]
+    public async Task AudioFlagDefaultsOffAndSurvivesRemoteRefresh()
+    {
+        var category = new DouyinCollectCate { Id = "audio-cate", CookieId = "cookie", XId = "remote", Name = "音频同步", CateType = VideoTypeEnum.dy_custom_collect };
+        await Db.Insertable(category).ExecuteCommandAsync();
+        Assert.False((await Db.Queryable<DouyinCollectCate>().InSingleAsync(category.Id)).AutoExportAudio);
+        var repo = new DouyinCollectCateRepository(Db);
+        await repo.SwitchBatchAsync(new() { new() { Id = category.Id, Sync = true, AutoExportAudio = true } });
+        Assert.True((await Db.Queryable<DouyinCollectCate>().InSingleAsync(category.Id)).AutoExportAudio);
+        var service = new dy.net.service.DouyinCollectCateService(repo);
+        var result = await service.Sync(new() { new() { CookieId = "cookie", XId = "remote", Name = "renamed", CateType = VideoTypeEnum.dy_custom_collect, Total = 3 } }, "cookie", VideoTypeEnum.dy_custom_collect);
+        Assert.True(result.succ);
+        var reloaded = await Db.Queryable<DouyinCollectCate>().InSingleAsync(category.Id);
+        Assert.Equal("renamed", reloaded.Name);
+        Assert.True(reloaded.AutoExportAudio);
+        await repo.SwitchBatchAsync(new() { new() { Id = category.Id, Sync = true, AutoExportAudio = false } });
+        Assert.False((await Db.Queryable<DouyinCollectCate>().InSingleAsync(category.Id)).AutoExportAudio);
+    }
+
+    [Fact]
     public async Task ProgressSurvivesReloadAndConfigurationChanges()
     {
         var category = new DouyinCollectCate { Id = "cate", CookieId = "cookie", XId = "remote", Name = "test", CateType = VideoTypeEnum.dy_mix };

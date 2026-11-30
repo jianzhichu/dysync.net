@@ -99,7 +99,7 @@ public class AudioExportTests : SqliteTestBase
             await Db.Updateable(first).ExecuteCommandAsync();
             Assert.NotEqual(0, Assert.IsType<DouyinApiResponse<object>>(Assert.IsType<OkObjectResult>(await controller.Create(new() { VideoId = "v1", Format = "m4a" })).Value).Code);
             var second = Assert.IsType<DouyinApiResponse<AudioExport>>(Assert.IsType<OkObjectResult>(await controller.Create(new() { VideoId = "v1", Format = "m4a", Overwrite = true })).Value).Data;
-            Assert.NotEqual(first.Id, second.Id);
+            Assert.Equal(first.Id, second.Id);
             Assert.Equal(first.OutputPath, second.OutputPath);
             second.Status = "completed";
             await Db.Updateable(second).ExecuteCommandAsync();
@@ -110,7 +110,7 @@ public class AudioExportTests : SqliteTestBase
             var result = Assert.IsType<OkObjectResult>(await controller.List(author: "历史", title: "历史", format: "mp3", status: "queued"));
             using var json = System.Text.Json.JsonDocument.Parse(System.Text.Json.JsonSerializer.Serialize(result.Value));
             Assert.Equal(1, json.RootElement.GetProperty("data").GetProperty("total").GetInt32());
-            Assert.Equal(3, await Db.Queryable<AudioExport>().CountAsync());
+            Assert.Equal(2, await Db.Queryable<AudioExport>().CountAsync());
         }
         finally { Directory.Delete(directory, true); }
     }
@@ -156,10 +156,10 @@ public class AudioExportTests : SqliteTestBase
             Assert.False(File.Exists(oldPath));
             Assert.True(File.Exists(newPath));
             Assert.True(File.Exists(otherPath));
-            var saved = await Db.Queryable<AudioExport>().InSingleAsync(old.Id);
-            Assert.Equal(newPath, saved.OutputPath);
-            Assert.Equal(task.FileName, saved.FileName);
-            var download = Assert.IsType<PhysicalFileResult>(await new AudioExportsController(Db, worker).Download(old.Id));
+            Assert.Null(await Db.Queryable<AudioExport>().InSingleAsync(old.Id));
+            task.Status = "completed";
+            await Db.Insertable(task).ExecuteCommandAsync();
+            var download = Assert.IsType<PhysicalFileResult>(await new AudioExportsController(Db, worker).Download(task.Id));
             Assert.Equal(newPath, download.FileName);
             Assert.Equal(task.FileName, download.FileDownloadName);
         }

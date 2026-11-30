@@ -14,5 +14,6 @@
         public bool Sync { get; set; }
 
         public string SaveFolder { get; set; }
+        public bool AutoExportAudio { get; set; }
     }
 }

@@ -26,6 +26,8 @@ public class AudioExport
     public long FileSize { get; set; }
     [SugarColumn(ColumnDataType = "TEXT", IsNullable = true)]
     public string OutputPath { get; set; }
+    [SugarColumn(ColumnDataType = "TEXT", IsNullable = true)]
+    public string PreviousOutputPath { get; set; }
     [SugarColumn(Length = 500, IsNullable = true)]
     public string Error { get; set; }
 }
