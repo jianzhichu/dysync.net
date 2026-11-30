@@ -67,7 +67,7 @@ public class AudioExportsController : ControllerBase
     }
 
     [HttpGet]
-    public async Task<IActionResult> List(int page = 1, int pageSize = 20, string author = null, string title = null, string status = null, string format = null)
+    public async Task<IActionResult> List(int page = 1, int pageSize = 10, string author = null, string title = null, string status = null, string format = null)
     {
         page = Math.Max(1, page);
         pageSize = Math.Clamp(pageSize, 1, 100);

@@ -30,6 +30,9 @@
         <template v-else-if="column.key === 'fileSize'">{{ record.fileSize ? (record.fileSize / 1024 / 1024).toFixed(1) + ' MB' : '—' }}</template>
         <template v-else-if="column.key === 'action'">
           <div class="audio-operation-actions">
+            <a-tooltip title="试听"><a-button type="text" shape="circle" :disabled="record.status !== 'completed'" aria-label="试听音频" @click="preview(record)">
+                <PlayCircleOutlined />
+              </a-button></a-tooltip>
             <a-tooltip title="下载"><a-button type="text" shape="circle" :disabled="record.status !== 'completed'" :loading="downloading === record.id" aria-label="下载音频" @click="download(record)">
                 <DownloadOutlined />
               </a-button></a-tooltip>
@@ -58,16 +61,23 @@
         <a-descriptions-item v-if="detailRecord.error" label="失败原因"><span class="audio-detail-error">{{ detailRecord.error }}</span></a-descriptions-item>
       </a-descriptions>
     </a-modal>
+    <a-modal v-model:visible="previewVisible" title="音频试听" :footer="null" destroy-on-close @cancel="closePreview">
+      <p class="audio-preview-name">{{ previewRecord ? audioName(previewRecord) : '' }}</p>
+      <a-spin v-if="previewLoading" tip="正在加载音频…" />
+      <a-alert v-else-if="previewError" type="error" show-icon :message="previewError" />
+      <audio v-else-if="previewUrl" ref="audioPlayer" :src="previewUrl" controls autoplay preload="metadata" class="audio-preview-player" @error="previewError = '浏览器无法播放此音频，请下载后播放'" />
+    </a-modal>
     <AudioExportModal v-model:visible="exportVisible" :video-id="selected?.videoId" :export-id="selected?.id" :title="selected?.videoTitle" :initial-format="selected?.format" :initial-file-name="selected?.fileName" @submitted="search" />
   </div>
 </template>
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, reactive, ref } from 'vue';
 import dayjs from 'dayjs';
+import axios, { CancelTokenSource } from 'axios';
 import { message } from 'ant-design-vue';
-import { SearchOutlined, ReloadOutlined, DownloadOutlined, SyncOutlined } from '@ant-design/icons-vue';
+import { SearchOutlined, ReloadOutlined, DownloadOutlined, SyncOutlined, PlayCircleOutlined } from '@ant-design/icons-vue';
 import AudioExportModal from '@/components/audio/AudioExportModal.vue';
-import { listAudioExports, downloadAudioExport } from '@/utils/audioExport';
+import { listAudioExports, downloadAudioExport, fetchAudioExport } from '@/utils/audioExport';
 import type { AudioExportRecord } from '@/utils/audioExport';
 import { useUnbounded } from '@/utils/useTheme';
 useUnbounded();
@@ -78,7 +88,7 @@ let revision = 0;
 const exportVisible = ref(false),
   selected = ref<AudioExportRecord>();
 const page = ref(1),
-  pageSize = ref(20),
+  pageSize = ref(10),
   total = ref(0),
   loading = ref(false),
   downloading = ref('');
@@ -94,7 +104,7 @@ const columns = [
   { title: '时间', key: 'createdAt', width: 180 },
   { title: '状态', key: 'status', width: 100 },
   { title: '文件大小', key: 'fileSize', width: 100 },
-  { title: '操作', key: 'action', width: 95 },
+  { title: '操作', key: 'action', width: 135 },
 ];
 const detailsVisible = ref(false);
 const detailSnapshot = ref<AudioExportRecord>();
@@ -114,11 +124,9 @@ const pagination = computed(() => ({
   pageSizeOptions: ['10', '20', '50', '100'],
   showTotal: (n: number) => `共 ${n} 条`,
 }));
-let timer: ReturnType<typeof setTimeout> | undefined;
 let disposed = false;
 async function load() {
   if (loading.value || disposed) return;
-  clearTimeout(timer);
   const requestedPage = page.value,
     requestedSize = pageSize.value,
     requestedRevision = revision;
@@ -138,11 +146,9 @@ async function load() {
     if (!disposed) message.error(error?.message || '加载导出记录失败');
   } finally {
     loading.value = false;
-    if (!disposed)
-      timer = setTimeout(
-        load,
-        requestedPage !== page.value || requestedSize !== pageSize.value || requestedRevision !== revision ? 0 : 5000
-      );
+    // Only follow up when a user changed the query during the pending request.
+    if (!disposed && (requestedPage !== page.value || requestedSize !== pageSize.value || requestedRevision !== revision))
+      void load();
   }
 }
 function search() {
@@ -184,13 +190,54 @@ async function download(record: AudioExportRecord) {
     downloading.value = '';
   }
 }
+const previewVisible = ref(false), previewLoading = ref(false), previewUrl = ref(''), previewError = ref('');
+const previewRecord = ref<AudioExportRecord>();
+const audioPlayer = ref<HTMLAudioElement>();
+let previewController: CancelTokenSource | undefined;
+let previewRevision = 0;
+function closePreview() {
+  previewRevision++;
+  previewController?.cancel();
+  previewController = undefined;
+  audioPlayer.value?.pause();
+  if (audioPlayer.value) {
+    audioPlayer.value.removeAttribute('src');
+    audioPlayer.value.load();
+  }
+  if (previewUrl.value) URL.revokeObjectURL(previewUrl.value);
+  previewUrl.value = '';
+  previewLoading.value = false;
+  previewVisible.value = false;
+  previewRecord.value = undefined;
+}
+async function preview(record: AudioExportRecord) {
+  if (record.status !== 'completed') return;
+  closePreview();
+  const version = previewRevision;
+  previewRecord.value = record;
+  previewVisible.value = true;
+  previewLoading.value = true;
+  previewError.value = '';
+  previewController = axios.CancelToken.source();
+  try {
+    const blob = await fetchAudioExport(record, previewController.token);
+    if (disposed || version !== previewRevision) return;
+    previewUrl.value = URL.createObjectURL(blob);
+  } catch {
+    if (!disposed && version === previewRevision) previewError.value = '音频加载失败，文件可能已不存在，请刷新后重试';
+  } finally {
+    if (version === previewRevision) previewLoading.value = false;
+  }
+}
 onMounted(load);
 onUnmounted(() => {
   disposed = true;
-  clearTimeout(timer);
+  closePreview();
 });
 </script>
 <style scoped>
+.audio-preview-name { overflow-wrap: anywhere; }
+.audio-preview-player { width: 100%; }
 .audio-name {
   display: block;
   width: 100%;
