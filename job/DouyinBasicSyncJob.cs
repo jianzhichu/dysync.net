@@ -59,6 +59,7 @@ namespace dy.net.job
         private bool disposedValue;
         private bool pageHadDownloadFailures;
         private CategoryScanBudget categoryScanBudget;
+        private bool customScanCompleted;
         private readonly Dictionary<string, DouyinVideo> pendingReplacements = new();
 
         #endregion
@@ -517,6 +518,7 @@ namespace dy.net.job
         protected async Task ProcessSyncUserCookie(DouyinCookie cookie, AppConfig config, CancellationToken cancellationToken)
         {
             categoryScanBudget = new CategoryScanBudget(config.BatchCount);
+            customScanCompleted = false;
             try
             {
                 switch (VideoType)
@@ -571,9 +573,16 @@ namespace dy.net.job
                                     douyinCommonService, douyinFollowService, douyinMergeVideoService, douyinCollectCateService);
                                 // Already inside the per-account gate; do not enter it a second time.
                                 await custom.ProcessSyncUserCookie(cookie, config, cancellationToken);
+                                if (!custom.customScanCompleted)
+                                {
+                                    Log.Information("[{UserName}][默认收藏夹]自定义收藏夹尚未扫描完成或扫描失败，本轮暂缓默认收藏，下轮优先续扫自定义收藏夹", cookie.UserName);
+                                    break;
+                                }
                             }
                             int syncCount = await SyncFavoriteCollectVideos(cookie, config, cancellationToken);
                             await HandleSyncCompletion(cookie, syncCount);
+                            if (cookie.UseCollectFolder)
+                                await douyinCollectCateService.ResetReadyForDefaultAsync(cookie.Id);
                         }
                         else
                         {
@@ -798,10 +807,13 @@ namespace dy.net.job
         {
             var cates = await douyinCollectCateService.GetSyncCates(cookie.Id, VideoType);
             var budget = categoryScanBudget ??= new CategoryScanBudget(config.BatchCount);
+            customScanCompleted = true;
             foreach (var cate in cates.OrderBy(x => x.SyncLastScannedAt ?? DateTime.MinValue).ThenBy(x => x.Id))
             {
-                if (!budget.Available) break;
+                if (VideoType == VideoTypeEnum.dy_custom_collect && cookie.DownCollect && cate.SyncReadyForDefault) continue;
+                if (!budget.Available) { customScanCompleted = false; break; }
                 var syncCount = 0;
+                var categoryComplete = false;
                 try
                 {
                     syncCount = await CategoryIncrementalSync.RunAsync(cate, budget,
@@ -818,11 +830,15 @@ namespace dy.net.job
                             return new CategoryIncrementalSync.PageResult(saved && !pageHadDownloadFailures, saved ? count : 0);
                         },
                         () => douyinCollectCateService.SaveSyncProgressAsync(cate), GetNextCursor,
-                        () => DelayBetweenRequestsAsync(cancellationToken, 2, 9), cancellationToken);
+                        () => DelayBetweenRequestsAsync(cancellationToken, 2, 9), cancellationToken,
+                        complete => categoryComplete = complete);
                     await HandleSyncCompletion(cookie, syncCount, null, cate);
+                    if (VideoType == VideoTypeEnum.dy_custom_collect && categoryComplete)
+                        await douyinCollectCateService.MarkReadyForDefaultAsync(cate.Id);
                 }
                 catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
                 catch (Exception ex) { Log.Warning(ex, "分类同步暂停并保留断点 {CategoryId} {CategoryName}", cate.Id, cate.Name); }
+                customScanCompleted &= categoryComplete;
                 // Only update fairness metadata here, never persist an uncommitted progress transition.
                 await douyinCollectCateService.TouchSyncScanAsync(cate.Id);
             }

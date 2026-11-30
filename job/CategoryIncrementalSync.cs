@@ -28,7 +28,7 @@ public static class CategoryIncrementalSync
         Func<string, Task<DouyinVideoInfoResponse>> fetch,
         Func<DouyinVideoInfoResponse, Task<PageResult>> process,
         Func<Task> saveProgress, Func<DouyinVideoInfoResponse, string> nextCursor,
-        Func<Task> delay, CancellationToken token)
+        Func<Task> delay, CancellationToken token, Action<bool> reportCompletion = null)
     {
         // Episode order is not guaranteed. Keep a bounded resumable sweep instead of
         // stopping at the first known episode, which could hide additions at the tail.
@@ -93,6 +93,7 @@ public static class CategoryIncrementalSync
             category.SyncHistoryCursor = category.SyncHistoryComplete ? null : next;
             await saveProgress();
         }
+        reportCompletion?.Invoke(headComplete && category.SyncHistoryComplete);
         return downloaded;
     }
     private static async Task<int> SweepAsync(DouyinCollectCate category, CategoryScanBudget budget,

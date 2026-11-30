@@ -8,6 +8,28 @@ namespace dy.net.tests.Unit;
 
 public class CategoryIncrementalSyncTests
 {
+    [Theory]
+    [InlineData(1, true, false, false)]
+    [InlineData(2, true, false, true)]
+    [InlineData(2, false, false, false)]
+    [InlineData(2, false, true, false)]
+    public async Task DefaultCollectMustWaitForSuccessfulHeadAndHistory(int pages, bool success, bool previouslyComplete, bool expected)
+    {
+        var category = new DouyinCollectCate
+        {
+            CateType = VideoTypeEnum.dy_custom_collect,
+            SyncBoundaryAwemeId = previouslyComplete ? "head" : null,
+            SyncHistoryComplete = previouslyComplete
+        };
+        var complete = false;
+        await CategoryIncrementalSync.RunAsync(category, new(100, pages),
+            cursor => Task.FromResult(cursor == "0" ? Page("history", true, "head") : Page("end", false, "older")),
+            _ => Task.FromResult(new CategoryIncrementalSync.PageResult(success, 0)),
+            () => Task.CompletedTask, x => x.Cursor, () => Task.CompletedTask, default,
+            result => complete = result);
+        Assert.Equal(expected, complete);
+    }
+
     private static DouyinVideoInfoResponse Page(string next, bool more, params string[] ids) => new()
     { Cursor = next, HasMore = more ? 1 : 0, AwemeList = ids.Select(id => new Aweme { AwemeId = id }).ToList() };
 

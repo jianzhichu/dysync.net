@@ -77,6 +77,8 @@ namespace dy.net.model.entity
         [SugarColumn(Length = 1000, IsNullable = true)]
         public string SyncHistoryCursor { get; set; }
         public bool SyncHistoryComplete { get; set; }
+        /// <summary>本轮扫描完成后允许默认收藏补充下载，默认收藏执行后重置。</summary>
+        public bool SyncReadyForDefault { get; set; }
         [SugarColumn(IsNullable = true)]
         public DateTime? SyncLastScannedAt { get; set; }
     }

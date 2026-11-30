@@ -46,6 +46,10 @@ namespace dy.net.repository
 
             // 2. 用字典优化查找（避免循环内FirstOrDefault，提升性能）
             var dtoDict = dto.ToDictionary(x => x.Id);
+            var restartIds = cates.Where(item => dtoDict.TryGetValue(item.Id, out var update)
+                && ((!item.Sync && update.Sync)
+                    || (item.CateType == VideoTypeEnum.dy_custom_collect && !item.AutoExportAudio && update.AutoExportAudio)))
+                .Select(x => x.Id).ToList();
 
             // 3. 批量更新状态（简化循环写法）
             cates.ForEach(item =>
@@ -53,6 +57,7 @@ namespace dy.net.repository
                 if (dtoDict.TryGetValue(item.Id, out var dtocate))
                 {
                     item.Sync = dtocate.Sync;
+                    item.SyncReadyForDefault = false;
                     item.AutoExportAudio = item.CateType == VideoTypeEnum.dy_custom_collect && dtocate.AutoExportAudio;
                     item.SaveFolder = string.IsNullOrWhiteSpace(dtocate.SaveFolder) ? DouyinFileNameHelper.SanitizeLinuxFileName(item.Name, item.Id, true) : dtocate.SaveFolder;
                     item.UpdateTime = DateTime.Now;
@@ -60,10 +65,33 @@ namespace dy.net.repository
             });
 
             // 4. 执行更新并返回结果
-            return await Db.Updateable(cates).UpdateColumns(x => new { x.Sync, x.SaveFolder, x.AutoExportAudio, x.UpdateTime }).ExecuteCommandAsync() > 0;
+            return await UseTranAsync(async () =>
+            {
+                if (await Db.Updateable(cates).UpdateColumns(x => new { x.Sync, x.SaveFolder, x.AutoExportAudio, x.SyncReadyForDefault, x.UpdateTime }).ExecuteCommandAsync() <= 0)
+                    throw new InvalidOperationException("收藏夹配置保存失败");
+                await RestartSyncScanAsync(restartIds);
+            }, null);
+        }
+
+        public Task<int> RestartSyncScanAsync(List<string> ids)
+        {
+            if (ids.Count == 0) return Task.FromResult(0);
+            return Db.Updateable<DouyinCollectCate>().SetColumns(x => new DouyinCollectCate
+            {
+                SyncBoundaryAwemeId = null, SyncHeadCursor = null, SyncPendingBoundaryAwemeId = null,
+                SyncHistoryCursor = null, SyncHistoryComplete = false, SyncReadyForDefault = false,
+                SyncLastScannedAt = null
+            }).Where(x => ids.Contains(x.Id)).ExecuteCommandAsync();
         }
 
         public Task<int> TouchSyncScanAsync(string id) => Db.Updateable<DouyinCollectCate>().SetColumns(x => x.SyncLastScannedAt == DateTime.UtcNow).Where(x => x.Id == id).ExecuteCommandAsync();
+
+        public Task<int> MarkReadyForDefaultAsync(string id) => Db.Updateable<DouyinCollectCate>()
+            .SetColumns(x => x.SyncReadyForDefault == true).Where(x => x.Id == id).ExecuteCommandAsync();
+
+        public Task<int> ResetReadyForDefaultAsync(string cookieId) => Db.Updateable<DouyinCollectCate>()
+            .SetColumns(x => x.SyncReadyForDefault == false)
+            .Where(x => x.CookieId == cookieId && x.CateType == VideoTypeEnum.dy_custom_collect).ExecuteCommandAsync();
 
         public async Task<bool> SaveSyncProgressAsync(DouyinCollectCate category)
         {
@@ -140,7 +168,7 @@ namespace dy.net.repository
                 if (toUpdateCates.Any())
                 {
                     updateCount = await Db.Updateable(toUpdateCates)
-                        .IgnoreColumns(x => new { x.Sync, x.AutoExportAudio, x.CreateTime, x.CookieId, x.SyncBoundaryAwemeId, x.SyncHeadCursor, x.SyncPendingBoundaryAwemeId, x.SyncHistoryCursor, x.SyncHistoryComplete, x.SyncLastScannedAt })
+                        .IgnoreColumns(x => new { x.Sync, x.AutoExportAudio, x.SyncReadyForDefault, x.CreateTime, x.CookieId, x.SyncBoundaryAwemeId, x.SyncHeadCursor, x.SyncPendingBoundaryAwemeId, x.SyncHistoryCursor, x.SyncHistoryComplete, x.SyncLastScannedAt })
                         .IgnoreNullColumns() // 忽略空值字段
                         .ExecuteCommandAsync();
                 }

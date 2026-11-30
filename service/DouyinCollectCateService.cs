@@ -17,6 +17,8 @@ namespace dy.net.service
 
 
         public Task<int> TouchSyncScanAsync(string id) => _douyinCollectCateRepository.TouchSyncScanAsync(id);
+        public Task<int> MarkReadyForDefaultAsync(string id) => _douyinCollectCateRepository.MarkReadyForDefaultAsync(id);
+        public Task<int> ResetReadyForDefaultAsync(string cookieId) => _douyinCollectCateRepository.ResetReadyForDefaultAsync(cookieId);
 
         public async Task SaveSyncProgressAsync(DouyinCollectCate category)
         {

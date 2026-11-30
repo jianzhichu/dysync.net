@@ -422,6 +422,22 @@ namespace dy.net.service
                         if (deletedCount != videos.Count)
                             throw new InvalidOperationException($"视频批量删除数量不一致：期望 {videos.Count}，实际 {deletedCount}");
                         await videoStatisticsService.ApplyChangesAsync(videos, Array.Empty<DouyinVideo>());
+                        if (!forever)
+                        {
+                            // Re-download must invalidate category boundaries, otherwise historical
+                            // items are invisible to custom folders and get picked up by default collection.
+                            var categoryIds = videos.Select(x => x.CateId).Where(x => !string.IsNullOrWhiteSpace(x)).Distinct().ToList();
+                            var accountIds = videos.Where(x => x.ViedoType is VideoTypeEnum.dy_collects or VideoTypeEnum.dy_custom_collect)
+                                .Select(x => x.CookieId).Where(x => !string.IsNullOrWhiteSpace(x)).Distinct().ToList();
+                            if (accountIds.Count > 0)
+                            {
+                                var customIds = await sqlSugarClient.Queryable<DouyinCollectCate>()
+                                    .Where(x => accountIds.Contains(x.CookieId) && x.CateType == VideoTypeEnum.dy_custom_collect && x.Sync)
+                                    .Select(x => x.Id).ToListAsync();
+                                categoryIds.AddRange(customIds);
+                            }
+                            await new DouyinCollectCateRepository(sqlSugarClient).RestartSyncScanAsync(categoryIds.Distinct().ToList());
+                        }
                     }, e =>
                     {
                         Serilog.Log.Error(e, "数据库事务执行失败：Ids={0}", string.Join(",", videoIds));
