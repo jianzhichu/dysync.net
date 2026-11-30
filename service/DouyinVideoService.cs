@@ -57,6 +57,7 @@ namespace dy.net.service
             return await WithVideoMutationLockAsync(async () =>
             {
                 // 1. 提取所有AwemeId（无需去重，用户保证无重复）
+                videos = videos.GroupBy(v => v.AwemeId).Select(g => g.Last()).ToList();
                 var allAwemeIds = videos.Select(v => v.AwemeId).ToList();
 
             // 2. 查询数据库中已存在的视频记录（用于后续更新）
@@ -105,6 +106,10 @@ namespace dy.net.service
                                 existingVideo.FileHash = updateData.FileHash;
                                 existingVideo.FileSize = updateData.FileSize;
                                 existingVideo.VideoTitle = updateData.VideoTitle;
+                                existingVideo.CateId = updateData.CateId;
+                                existingVideo.CateXId = updateData.CateXId;
+                                existingVideo.CookieId = updateData.CookieId;
+                                existingVideo.SyncTime = updateData.SyncTime;
                             }
                         }
                     // 批量更新数据库

@@ -84,6 +84,10 @@ namespace dy.net.model.entity
         [SugarColumn(Length = 4000, IsNullable = true)]
         public string StorageExpansionRoots { get; set; }
 
+        /// <summary>飞牛 FPK 音频导出路径；Docker 忽略此配置。</summary>
+        [SugarColumn(Length = 2000, IsNullable = true)]
+        public string AudioExportPath { get; set; }
+
         /// <summary>Switch to another root when remaining space falls below this amount in GB.</summary>
         public int StorageMinFreeSpaceGb { get; set; } = 10;
 

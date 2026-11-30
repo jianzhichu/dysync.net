@@ -1,4 +1,4 @@
-﻿using ClockSnowFlake;
+using ClockSnowFlake;
 using dy.net.model.dto;
 using dy.net.model.entity;
 using dy.net.repository;
@@ -95,7 +95,7 @@ namespace dy.net.service
 
             foreach (var item in cookies)
             {
-                item.DownCollect = !string.IsNullOrWhiteSpace(item.SavePath) && !item.UseCollectFolder;
+                item.DownCollect = !string.IsNullOrWhiteSpace(item.SavePath);
                 item.DownFavorite = !string.IsNullOrWhiteSpace(item.FavSavePath);
                 item.DownFollowd = !string.IsNullOrWhiteSpace(item.UpSavePath);
             }

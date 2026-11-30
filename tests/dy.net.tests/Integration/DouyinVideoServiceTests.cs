@@ -44,6 +44,26 @@ public class DouyinVideoServiceTests : SqliteTestBase
     };
 
     [Fact]
+    public async Task CollectionPromotionUpdatesCategoryWithoutChangingIdentity()
+    {
+        var service = CreateService();
+        var old = MakeVideo(80);
+        Assert.True(await service.BatchInsertOrUpdate(new() { old }));
+        var updated = MakeVideo(80);
+        updated.Id = "new-attempt";
+        updated.ViedoType = VideoTypeEnum.dy_custom_collect;
+        updated.CateId = "folder-1";
+        updated.CateXId = "dy-folder-1";
+        updated.VideoSavePath = "/custom/folder/video.mp4";
+        Assert.True(await service.BatchInsertOrUpdate(new() { updated, updated }));
+        var saved = await Db.Queryable<DouyinVideo>().SingleAsync(x => x.AwemeId == old.AwemeId);
+        Assert.Equal(old.Id, saved.Id);
+        Assert.Equal(updated.CateId, saved.CateId);
+        Assert.Equal(updated.CateXId, saved.CateXId);
+        Assert.Equal(updated.VideoSavePath, saved.VideoSavePath);
+        Assert.Equal(VideoTypeEnum.dy_custom_collect, saved.ViedoType);
+    }
+    [Fact]
     public async Task BatchInsertOrUpdate_EmptyList_ReturnsTrue()
     {
         var svc = CreateService();

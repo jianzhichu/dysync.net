@@ -93,9 +93,26 @@ const MobileRedirectGuard: NavigationGuard = function (to, from, next) {
     next();
   }
 };
-const loginGuard: NavigationGuard = function (to, from, next) {
+const loginGuard: NavigationGuard = async function (to, from, next) {
   const isAuthorized = http.checkAuthorization();
 
+  // The mobile dashboard uses public APIs; validate the session before showing it.
+  // Cookie presence alone cannot detect a token invalidated by a redeployment.
+  if (to.path === '/mobile') {
+    if (!isAuthorized) {
+      next({ path: '/login', query: { redirect: to.fullPath } });
+      return;
+    }
+    try {
+      await http.request('/api/auth/session', 'get', { _ts: Date.now() }, { silent: true } as any);
+      useAccountStore().setLogged(true);
+      next();
+    } catch {
+      // The HTTP interceptor handles 401. Network errors must not clear a valid login.
+      next(false);
+    }
+    return;
+  }
   // Skip the login screen when a cached token is available.
   if (isAuthorized && (to.path === '/' || to.path === '/login')) {
     next(isMobile() ? '/mobile' : '/dashboard');
@@ -188,7 +205,7 @@ const NotFoundGuard: NaviGuard = {
 
 // 优化后的页面刷新移动端检测（登录优先）
 window.addEventListener('load', () => {
-  const currentPath = window.location.pathname;
+  const currentPath = window.location.hash.replace(/^#/, '').split('?')[0] || window.location.pathname;
   const currentHashPath = window.location.hash.split('?')[0];
   if (currentHashPath === '#/author-videos' || currentHashPath === '#/me') return;
   const isNonMobile = !isMobile();

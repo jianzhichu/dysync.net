@@ -50,6 +50,12 @@
 
 - **0.3.3**：浼樺寲
 
+- **0.3.4**：淇閰嶇疆椤甸潰TAB鏍囩宸﹀彸鎶栧姩鐨勯棶棰?
+
+- **0.3.7**：淇閰嶇疆椤甸潰TAB鏍囩宸﹀彸鎶栧姩鐨勯棶棰橈紝鍚屾鍒楄〃澧炲姞闊抽瀵煎嚭鍔熻兘
+
+- **0.3.8**：淇閰嶇疆椤甸潰TAB鏍囩宸﹀彸鎶栧姩鐨勯棶棰橈紝鍚屾鍒楄〃澧炲姞闊抽瀵煎嚭鍔熻兘
+
 ## 1. 获取抖音关键信息（必做！同步核心凭证）
 
 Cookie 及 `sec_user_id` 是同步功能的核心，需严格按步骤获取，避免遗漏或错误。
@@ -156,6 +162,17 @@ FN 桌面版不使用 Docker 挂载：扩展存储根目录直接填写设备上
 
 以下 Compose 示例使用 `latest` 标签。
 
+### latest 镜像更新检查
+
+`latest` 按镜像构建时间判断更新，不与数字版本直接比较。项目的 `build-all.ps1` 会自动传入 `BUILD_TIME`；其他构建流程也需要传入 UTC 时间，例如：
+
+```powershell
+$imageBuildTime = [DateTimeOffset]::UtcNow.ToString('o')
+docker build --build-arg "BUILD_TIME=$imageBuildTime" -t dysync:latest .
+```
+
+时间会保存在镜像环境变量 `DYSYNC_BUILD_TIME` 和标签 `net.dysync.build-time` 中。应用读取当前构建时间，并通过 jzc.api 的 `/api/docker/dysync/v2` 查询所选来源、同一架构的 `latest` 镜像时间；仅远端较新才提示更新。旧镜像缺少当前构建时间时显示“无法判断”，不会把容器启动时间或文件修改时间当作镜像时间。调整后需重新构建并发布镜像。
+更新检查统一以腾讯云为准，Docker Hub 部署也查询腾讯云同架构、同标签的镜像。两边发版需同步推送相同构建内容和时间标识。无需配置镜像来源，旧的 DYSYNC_IMAGE_SOURCE 设置不再影响更新检查。新版客户端上线前应先更新 jzc.api，旧版字符串列表接口继续保留。
 ### Docker Compose 运行（推荐）
 
 项目根目录已提供完整的 `docker-compose.yml`，包含应用和扫码浏览器服务。部署前请按实际环境修改 NAS 卷路径、数据库连接信息；ARM64 设备请切换到 ARM 镜像。确认配置后，在项目根目录执行：

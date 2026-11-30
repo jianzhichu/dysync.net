@@ -63,7 +63,6 @@ export const useApiStore = defineStore('coreapi', () => {
     return http
       .request<any, Response<any>>('/api/config/UpdateConfig', 'post_json', request)
       .then((res) => {
-        console.log(res)
         return res;
       })
       .finally(() => {
@@ -381,14 +380,12 @@ export const useApiStore = defineStore('coreapi', () => {
     });
   }
 
-  // 版本信息只允许两种情况访问后台：
-  // 1. 登录成功后强制刷新一次；
-  // 2. 用户手动点击“获取版本”时强制刷新。
-  // 普通组件挂载和 F5 刷新只能读取 localStorage 缓存。
+  // 当前版本在 PC 每次整页加载时刷新一次；版本列表在登录后或手动操作时刷新。
   const GET_VER_CACHE_KEY = 'coreapi:getVer:v2';
   const CHECK_TAG_CACHE_KEY = 'coreapi:checkTag:v2';
 
   let getVerPending: Promise<Response<any>> | null = null;
+  let currentVersionStartupRequest: Promise<Response<any>> | null = null;
   let checkTagPending: Promise<Response<any>> | null = null;
 
   type VersionCacheType = 'getVer' | 'checkTag';
@@ -514,7 +511,9 @@ export const useApiStore = defineStore('coreapi', () => {
     getVerPending = http
       .request<any, Response<any>>(
         '/api/config/mytag',
-        'get'
+        'get',
+        { _ts: Date.now() },
+        { headers: { 'Cache-Control': 'no-cache' } }
       )
       .then((response) => {
         if (response.code === 0) {
@@ -534,6 +533,16 @@ export const useApiStore = defineStore('coreapi', () => {
     return getVerPending;
   }
 
+  // One request per application instance; F5 creates a new instance and fetches again.
+  function refreshCurrentVersionOnce(): Promise<Response<any>> {
+    if (!currentVersionStartupRequest) {
+      currentVersionStartupRequest = getVer(true).catch((error) => {
+        currentVersionStartupRequest = null;
+        throw error;
+      });
+    }
+    return currentVersionStartupRequest;
+  }
   // 获取版本列表（/api/config/checktag）。
   // forceRefresh=false 时绝不访问后台，只返回缓存。
   async function CheckTag(
@@ -745,6 +754,7 @@ export const useApiStore = defineStore('coreapi', () => {
     CatePageList,
     getVer,
     getCachedVer,
+    refreshCurrentVersionOnce,
     getCachedCheckTag,
     refreshVersionInfo,
     clearVersionCaches,

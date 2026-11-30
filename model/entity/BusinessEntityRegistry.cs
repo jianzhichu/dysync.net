@@ -9,6 +9,7 @@ namespace dy.net.model.entity
         public static readonly Type[] Types =
         {
             typeof(AdminUserInfo),
+            typeof(AudioExport),
             typeof(AppConfig),
             typeof(DouyinCollectCate),
             typeof(DouyinCookie),

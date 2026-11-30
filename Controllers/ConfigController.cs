@@ -532,13 +532,13 @@ namespace dy.net.Controllers
         /// </summary>
         /// <returns></returns>
         [HttpGet("mytag")]
-        public async Task<IActionResult> GetMyTag()
+        public async Task<IActionResult> GetMyTag([FromServices] ImageUpdateService images)
         {
             var deploy = Appsettings.Get("deploy");
             var tag = Appsettings.Get("tagName");
             tag = deploy == "fn" ? "fn_" + Appsettings.Get("fnVersion") : tag;
             deploy = deploy == "fn" ? "fnos" : "docker";
-            return ApiResult.Success(new { tag, deploy });
+            return ApiResult.Success(new { tag, deploy, builtAt = Environment.GetEnvironmentVariable("DYSYNC_BUILD_TIME"), source = await images.GetSourceAsync() });
         }
 
         /// <summary>列出 Docker Compose 中挂载到容器、且挂载目录名以 dyapp_ 开头的扩展存储根目录。</summary>
@@ -574,13 +574,13 @@ namespace dy.net.Controllers
 
         [AllowAnonymous]
         [HttpGet("checktag")]
-        public async Task<IActionResult> CheckTag()
+        public async Task<IActionResult> CheckTag([FromServices] ImageUpdateService images)
         {
 
             var deploy = Appsettings.Get("deploy");
             if (string.IsNullOrWhiteSpace(deploy))
             {
-                return await GetDockerTagVersions();
+                return await GetDockerTagVersions(images, HttpContext.RequestAborted);
             }
             else
             {
@@ -590,31 +590,28 @@ namespace dy.net.Controllers
                 }
                 else
                 {
-                    return await GetDockerTagVersions();
+                    return await GetDockerTagVersions(images, HttpContext.RequestAborted);
                 }
             }
 
 
         }
 
-        private static async Task<IActionResult> GetDockerTagVersions()
+        private static async Task<IActionResult> GetDockerTagVersions(ImageUpdateService images, CancellationToken token)
         {
-            var data = await JianZhiChuHttpHelper.GetTenImage(Appsettings.Get("tagName"));
-            if (data.IsSuccessStatusCode)
+            try
             {
-                var content = await data.Content.ReadAsStringAsync();
-
-                var tagData = JsonConvert.DeserializeObject<DouyinApiResponse<List<string>>>(content);
-                if (tagData != null && tagData.Data != null && tagData.Data.Count > 0)
-                    return ApiResult.Success(tagData.Data);
-                return ApiResult.Fail();
+                var catalog = await images.GetCatalogAsync(token, force: true);
+                var tags = new List<string> { Appsettings.Get("tagName") };
+                tags.AddRange(catalog.Images.OrderBy(x => x.PushedAt).Select(x => x.Tag));
+                return ApiResult.Success(tags.Where(x => !string.IsNullOrWhiteSpace(x)).Distinct().ToList());
             }
-            else
+            catch (Exception ex) when (!token.IsCancellationRequested)
             {
-                return ApiResult.Fail("请求失败");
+                Serilog.Log.Warning(ex, "镜像版本列表查询失败");
+                return ApiResult.Fail(ImageUpdateService.DescribeFailure(ex));
             }
         }
-
         /// <summary>
         /// 查询mp3目录下有没有音频文件
         /// </summary>

@@ -579,7 +579,7 @@ const saveDrawerData = () => {
               </a-button>
             </a-form-item-rest>
           </div>
-          <a-alert message="开启后自动下载自定义分类后的收藏夹，开启后不在下载默认收藏夹视频，存储路径与默认收藏夹存储路径一致" :type="form.useCollectFolder?'error':'info'" size="small" style="flex: 1; margin-bottom: 0;" />
+          <a-alert message="可与默认收藏同步同时开启，优先同步已启用的自定义收藏夹，再补充默认收藏；重复视频优先保存在自定义收藏夹目录" :type="form.useCollectFolder?'error':'info'" size="small" style="flex: 1; margin-bottom: 0;" />
         </div>
       </a-form-item>
 

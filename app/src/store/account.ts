@@ -66,7 +66,7 @@ export const useAccountStore = defineStore('account', {
       this.logged2 = true;
 
       // 每次登录成功后仅调用一次 getver 和 checktag。
-      // 不阻塞登录跳转；结果写入 localStorage，后续 F5 只读缓存。
+      // 不阻塞登录跳转；结果写入 localStorage，PC 整页加载还会刷新当前版本。
       const apiStore = useApiStore();
       apiStore.clearVersionCaches();
 

@@ -8,6 +8,8 @@ import { TagsOutlined, CopyOutlined, GithubOutlined } from '@ant-design/icons-vu
 import Fullscreen from '../fullscreen/Fullscreen.vue';
 import { useApiStore } from '@/store';
 import { VERSION_CACHE_UPDATED_EVENT } from '@/store/coreapi';
+import { buildVersionDisplay } from '@/utils/version';
+import http from '@/store/http';
 import { message, Popover, Badge } from 'ant-design-vue'; // 新增：导入 Badge 组件用于气泡提示
 
 // 版本数据和当前版本状态
@@ -17,6 +19,22 @@ const copyLoading = ref<Record<string, boolean>>({});
 const versionPopoverVisible = ref<boolean>(false);
 // 新增：是否有新版本（用于气泡提示）
 const hasNewVersion = ref<boolean>(false);
+interface ChannelUpdate { canCompare: boolean; hasUpdate: boolean; currentBuiltAt?: string; latestBuiltAt?: string; latestPushedAt?: string; source?: string; repository?: string; message: string }
+const channelUpdate = ref<ChannelUpdate>();
+const channelChecking = ref(false);
+const formatBuildTime = (value?: string) => value ? new Date(value).toLocaleString('zh-CN', { hour12: false }) : '未知';
+async function refreshChannelUpdate(force = false) {
+  const current = useApiStore().getCachedVer()?.data;
+  if (current?.tag?.toLowerCase() !== 'latest' || current?.deploy !== 'docker') { channelUpdate.value = undefined; return; }
+  channelChecking.value = true;
+  try {
+    const response = await http.request<any, { code: number; data: ChannelUpdate }>('/api/version/channel-update', 'get', { force }, { silent: true } as any);
+    if (response.code === 0) channelUpdate.value = response.data;
+  } catch {
+    channelUpdate.value = { canCompare: false, hasUpdate: false, currentBuiltAt: current.builtAt, message: '暂时无法检查镜像更新' };
+  } finally { channelChecking.value = false; }
+  loadVersionFromCache();
+}
 // 手动获取版本时的加载状态
 const versionLoading = ref<boolean>(false);
 
@@ -123,31 +141,12 @@ const copyGitUrl = (repo: { name: string; url: string; color: string }) => {
   doCopy();
 };
 
-// 新增：统一处理版本数据的方法（提取公共逻辑，避免冗余）
+// Only a higher comparable version can trigger the update indicator.
 const handleVersionData = (rawData: string[]) => {
-  const newVersions = [...rawData];
-  const versionLen = newVersions.length;
-
-  if (versionLen > 0) {
-    if (versionLen === 1) {
-      newVersions[0] = `${newVersions[0]}（最新版）`;
-      hasNewVersion.value = false; // 只有一个版本，无新版
-    } else {
-      newVersions[0] = `${newVersions[0]}（当前版本）`;
-      const lastIndex = versionLen - 1;
-      newVersions[lastIndex] = `${newVersions[lastIndex]}（最新版）`;
-      // 判断是否有新版本：当前版本 !== 最新版本（去除备注后对比）
-      const currentVersion = newVersions[0].replace('（当前版本）', '').trim();
-      const latestVersion = newVersions[lastIndex].replace('（最新版）', '').trim();
-      hasNewVersion.value = currentVersion !== latestVersion;
-    }
-  } else {
-    hasNewVersion.value = false;
-  }
-
-  return newVersions;
+  const display = buildVersionDisplay(rawData, useApiStore().getCachedVer()?.data?.tag, channelUpdate.value);
+  hasNewVersion.value = display.hasNewVersion;
+  return display.versions;
 };
-
 // 将 checktag 的原始响应转换为页面展示数据。
 const applyCheckTagResponse = (
   response: any
@@ -166,16 +165,20 @@ const applyCheckTagResponse = (
   return false;
 };
 
-// 页面挂载和 F5 刷新只读取缓存，绝不访问后台。
+// 先显示缓存，再由本次页面启动请求更新当前版本。
 const loadVersionFromCache = () => {
-  const cachedResponse =
-    useApiStore().getCachedCheckTag();
-
-  applyCheckTagResponse(cachedResponse);
+  const api = useApiStore();
+  const cachedResponse = api.getCachedCheckTag();
+  if (!applyCheckTagResponse(cachedResponse)) dyVersions.value = handleVersionData([]);
 };
 
 // 登录后的后台版本请求完成、或手动刷新完成后更新界面。
 const handleVersionCacheUpdated = () => {
+  const source = useApiStore().getCachedVer()?.data?.source;
+  if (source && channelUpdate.value && channelUpdate.value.source !== source) {
+    channelUpdate.value = undefined;
+    void refreshChannelUpdate(true);
+  }
   loadVersionFromCache();
 };
 
@@ -190,6 +193,7 @@ const showVersionNotification = async () => {
   try {
     const result =
       await useApiStore().refreshVersionInfo(true);
+    await refreshChannelUpdate(true);
 
     if (
       result.checkTag &&
@@ -217,13 +221,17 @@ const showVersionNotification = async () => {
 
 // 全局注入加载动画样式
 onMounted(() => {
-  // F5 和普通挂载只加载 localStorage 缓存。
+  // F5 创建新的应用实例，重新获取当前部署版本。
   loadVersionFromCache();
 
   window.addEventListener(
     VERSION_CACHE_UPDATED_EVENT,
     handleVersionCacheUpdated
   );
+
+  void useApiStore().refreshCurrentVersionOnce().then(() => refreshChannelUpdate()).catch((error) => {
+    console.warn('刷新当前版本失败，保留缓存', error);
+  });
 
   if (!document.querySelector('#custom-spin-style')) {
     const style = document.createElement('style');
@@ -263,6 +271,16 @@ const showGit = () => {
       <a-popover v-model:visible="versionPopoverVisible" placement="bottom" trigger="click" overlay-class="version-popover-overlay" @visible-change="(visible) => versionPopoverVisible = visible">
         <template #content>
           <div class="version-popover-content">
+            <div v-if="channelChecking || channelUpdate" class="channel-build-info">
+              <template v-if="channelChecking">正在检查 latest 镜像构建时间…</template>
+              <template v-else-if="channelUpdate">
+                <div>更新来源：腾讯云镜像仓库</div>
+                <div>当前构建：{{ formatBuildTime(channelUpdate.currentBuiltAt) }}</div>
+                <div>远端构建：{{ formatBuildTime(channelUpdate.latestBuiltAt) }}</div>
+                <div>远端推送：{{ formatBuildTime(channelUpdate.latestPushedAt) }}</div>
+                <div>{{ channelUpdate.canCompare ? (channelUpdate.hasUpdate ? '有更新的 latest 镜像' : '当前 latest 无需更新') : channelUpdate.message }}</div>
+              </template>
+            </div>
             <!-- 版本列表：纯模板 v-for 实现，替代 VNode 渲染 -->
             <div class="custom-version-list" v-if="dyVersions.length > 0">
               <div class="custom-version-item" :class="{
@@ -387,6 +405,7 @@ const showGit = () => {
   font-size: 20px;
 }
 
+.channel-build-info { padding: 8px 0 12px; font-size: 12px; line-height: 1.8; color: #888; }
 /* 版本 Popover 样式（纯模板适配） */
 :deep(.version-popover-overlay) {
   .ant-popover-inner {

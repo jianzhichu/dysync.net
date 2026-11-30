@@ -1,4 +1,4 @@
-﻿using dy.net.model.dto;
+using dy.net.model.dto;
 using dy.net.service;
 using dy.net.utils;
 using Microsoft.AspNetCore.Authorization;
@@ -35,6 +35,11 @@ namespace dy.net.Controllers
             return ApiResult.Success("", erro);
         }
 
+        /// <summary>校验当前登录凭证，供页面启动时恢复登录状态。</summary>
+        [Authorize]
+        [HttpGet]
+        [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+        public IActionResult Session() => ApiResult.Success(new { userName = User.Identity?.Name });
         /// <summary>
         /// 获取头像
         /// </summary>

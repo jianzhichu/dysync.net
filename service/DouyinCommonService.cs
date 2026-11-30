@@ -34,7 +34,6 @@ namespace dy.net.service
                     conf.PriorityLevel = "[{\"id\":1,\"name\":\"喜欢的视频\",\"sort\":1},{\"id\":2,\"name\":\"收藏的视频\",\"sort\":2},{\"id\":3,\"name\":\"关注的视频\",\"sort\":3}]";
                 }
                 conf.IsFirstRunning = true;//标记为程序刚启动第一次运行
-                conf.AutoDistinct = true;
                 if (!conf.VideoEncoder.HasValue)
                     conf.VideoEncoder = 264;
                 sqlSugarClient.Updateable(conf).ExecuteCommand();

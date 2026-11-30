@@ -44,7 +44,7 @@
           </div>
 
           <div class="query-toolbar-actions">
-            <a-button type="primary" @click="GetRecords" class="query-button">
+            <a-button type="primary" @click="handleSearch" class="query-button">
               <SearchOutlined />
               <span>查询</span>
             </a-button>
@@ -158,6 +158,7 @@
       </div>
     </a-modal>
 
+    <AudioExportModal v-model:visible="audioExportVisible" :video-id="audioExportVideo?.id" :title="audioExportVideo?.videoTitle" />
     <!-- 表格 - 增加复选框和操作列 -->
     <a-table class="record-table" size="small" :columns="columns" :data-source="dataSource" bordered :pagination="pagination" table-layout="fixed" @change="handleTableChange" :loading="loading" :row-selection="isBatchMode ? rowSelection : null" row-key="id">
       <template #bodyCell="{ column, record }">
@@ -178,6 +179,11 @@
               </a-button>
             </a-tooltip>
 
+            <a-tooltip title="导出音频">
+              <a-button type="text" shape="circle" class="operation-icon-btn" @click="openAudioExport(record)" :disabled="!record.id" aria-label="导出音频">
+                <CustomerServiceOutlined />
+              </a-button>
+            </a-tooltip>
             <a-tooltip title="分享">
               <a-button type="text" shape="circle" class="operation-icon-btn operation-share-btn" @click="handleShare(record)" :disabled="!record.id" aria-label="分享">
                 <ShareAltOutlined />
@@ -197,6 +203,7 @@
 </template>
 
 <script lang="ts" setup>
+import AudioExportModal from '@/components/audio/AudioExportModal.vue';
 import { reactive, ref, onMounted, nextTick, watch, computed } from 'vue';
 import { useApiStore } from '@/store';
 import type { UnwrapRef } from 'vue';
@@ -207,6 +214,7 @@ import CryptoJS from 'crypto-js';
 import { useRoute } from 'vue-router';
 import { useRouteParamStore } from '@/store/routeParam';
 import {
+  CustomerServiceOutlined,
   SearchOutlined,
   SyncOutlined,
   ShareAltOutlined,
@@ -215,6 +223,15 @@ import {
   DeleteOutlined,
 } from '@ant-design/icons-vue';
 
+const audioExportVisible = ref(false);
+
+
+const audioExportVideo = ref<DataItem>();
+function openAudioExport(record: DataItem) {
+  audioExportVideo.value = record;
+
+  audioExportVisible.value = true;
+}
 const route = useRoute();
 const paramStore = useRouteParamStore();
 
@@ -379,7 +396,7 @@ const columns = ref([
     title: '操作',
     key: 'operation',
     align: 'center',
-    width: 108,
+    width: 140,
   },
 ]);
 
@@ -544,6 +561,13 @@ const handleTitleMouseLeave = (e: Event) => {
 };
 
 // -------------------------- 核心业务方法 --------------------------
+/** 按当前条件重新查询，从第一页开始。 */
+const handleSearch = () => {
+  pagination.value.current = 1;
+  selectedRowKeys.value = [];
+  GetRecords();
+};
+
 /** 查询表格数据 */
 const GetRecords = () => {
   loading.value = true;
@@ -1853,7 +1877,7 @@ html.dark-mode .operation-delete-btn:not(:disabled):hover {
   text-overflow: ellipsis;
 }
 
-/* 操作按钮总宽约 92px，108px 列宽可完整容纳三个按钮。 */
+/* 操作列容纳四个图标按钮。 */
 .record-table .operation-actions {
   width: 100%;
   max-width: 100%;

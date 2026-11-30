@@ -253,7 +253,7 @@ namespace dy.net.service
         {
             return new TaskEnableConditions
             {
-                IsCollectEnabled = cookies.Any(x => x.DownCollect && !x.UseCollectFolder && !string.IsNullOrWhiteSpace(x.SavePath)),
+                IsCollectEnabled = cookies.Any(x => x.DownCollect && !string.IsNullOrWhiteSpace(x.SavePath)),
                 IsFavoriteEnabled = cookies.Any(x => x.DownFavorite && !string.IsNullOrWhiteSpace(x.FavSavePath)),
                 IsFollowedEnabled = cookies.Any(x => x.DownFollowd && !string.IsNullOrWhiteSpace(x.UpSavePath)),
                 IsMixEnabled = cookies.Any(x => x.DownMix && !string.IsNullOrWhiteSpace(x.MixPath)),
@@ -283,7 +283,7 @@ namespace dy.net.service
             bool hasSyncEnabledCookie = jobKey switch
             {
                 VideoTypeEnum.dy_favorite => cookies.Any(x => x.DownFavorite),
-                VideoTypeEnum.dy_collects => cookies.Any(x => x.DownCollect && !x.UseCollectFolder),
+                VideoTypeEnum.dy_collects => cookies.Any(x => x.DownCollect),
                 VideoTypeEnum.dy_follows => cookies.Any(x => x.DownFollowd),
                 VideoTypeEnum.dy_custom_collect => cookies.Any(x => x.UseCollectFolder),
                 VideoTypeEnum.dy_mix => cookies.Any(x => x.DownMix),
@@ -297,7 +297,7 @@ namespace dy.net.service
             bool hasConfiguredPath = jobKey switch
             {
                 VideoTypeEnum.dy_favorite => cookies.Any(x => x.DownFavorite && !string.IsNullOrWhiteSpace(x.FavSavePath)),
-                VideoTypeEnum.dy_collects => cookies.Any(x => x.DownCollect && !x.UseCollectFolder && !string.IsNullOrWhiteSpace(x.SavePath)),
+                VideoTypeEnum.dy_collects => cookies.Any(x => x.DownCollect && !string.IsNullOrWhiteSpace(x.SavePath)),
                 VideoTypeEnum.dy_follows => cookies.Any(x => x.DownFollowd && !string.IsNullOrWhiteSpace(x.UpSavePath)),
                 VideoTypeEnum.dy_custom_collect => cookies.Any(x => x.UseCollectFolder && !string.IsNullOrWhiteSpace(x.SavePath)),
                 VideoTypeEnum.dy_mix => cookies.Any(x => x.DownMix && !string.IsNullOrWhiteSpace(x.MixPath)),

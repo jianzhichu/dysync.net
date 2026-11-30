@@ -1,8 +1,11 @@
 <template>
   <a-card class="system-config-page" :bordered="false" :body-style="{ padding: '10px' }">
     <a-form class="system-config-form" :model="formState" :label-col="labelCol" :rules="rules" :wrapper-col="wrapperCol" ref="formRef" label-align="right">
-      <a-tabs class="settings-tabs" default-active-key="sync">
-        <a-tab-pane key="sync" tab="同步配置">
+      <div class="settings-tabs">
+        <div class="settings-tabs-nav" role="tablist" aria-label="系统配置分类">
+          <button v-for="tab in settingsTabs" :id="`settings-tab-${tab.key}`" :key="tab.key" type="button" role="tab" class="settings-tab-button" :class="{ 'settings-tab-active': activeSettingsTab === tab.key }" :aria-selected="activeSettingsTab === tab.key" :aria-controls="`settings-panel-${tab.key}`" :tabindex="activeSettingsTab === tab.key ? 0 : -1" @click="activeSettingsTab = tab.key" @keydown="handleSettingsTabKey($event, tab.key)">{{ tab.label }}</button>
+        </div>
+        <section v-show="activeSettingsTab === 'sync'" id="settings-panel-sync" role="tabpanel" aria-labelledby="settings-tab-sync">
           <div class="settings-tab-panel settings-tab-panel--narrow">
             <div class="form-section">
               <h3 class="section-title">任务调度</h3>
@@ -40,8 +43,8 @@
               </div>
             </div>
           </div>
-        </a-tab-pane>
-        <a-tab-pane key="download" tab="下载策略">
+        </section>
+        <section v-show="activeSettingsTab === 'download'" id="settings-panel-download" role="tabpanel" aria-labelledby="settings-tab-download">
           <div class="settings-tab-panel settings-tab-panel--download">
             <div class="form-section media-download-settings">
               <h3 class="section-title">&#35270;&#39057;&#19979;&#36733;</h3>
@@ -194,8 +197,8 @@
               </div>
             </div>
           </div>
-        </a-tab-pane>
-        <a-tab-pane key="naming" tab="命名规则">
+        </section>
+        <section v-show="activeSettingsTab === 'naming'" id="settings-panel-naming" role="tabpanel" aria-labelledby="settings-tab-naming">
           <div class="settings-tab-panel settings-tab-panel--narrow">
             <div class="form-section filename-settings">
               <h3 class="section-title">视频文件命名规则</h3>
@@ -244,10 +247,16 @@
               </div>
             </div>
           </div>
-        </a-tab-pane>
-        <a-tab-pane key="storage" tab="存储位置">
+        </section>
+        <section v-show="activeSettingsTab === 'storage'" id="settings-panel-storage" role="tabpanel" aria-labelledby="settings-tab-storage">
           <div class="settings-tab-panel">
             <div class="form-section storage-config-section">
+              <h3 class="section-title">音频导出</h3>
+              <a-form-item v-if="isFpkDeployment" label="导出路径" name="AudioExportPath" :wrapper-col="{ span: 20 }">
+                <a-input v-model:value="formState.AudioExportPath" :disabled="componentDisabled" placeholder="请输入 NAS 绝对路径，留空使用应用数据目录" />
+                <div class="text-sm text-gray-500 mt-1">仅飞牛 FPK 使用。留空保存到应用数据目录的 auditexport 文件夹；应用需有读写权限。修改仅对新建或重新导出的任务生效。</div>
+              </a-form-item>
+              <p v-else-if="isDockerDeployment" class="text-sm text-gray-500">音频统一保存到 /app/auditexport。Docker 挂载宿主机目录到此路径即可；未挂载时保存在容器内部。</p>
               <h3 class="section-title">扩展存储</h3>
               <div class="storage-root-settings-grid">
                 <div class="storage-setting">
@@ -314,8 +323,8 @@
               </div>
             </div>
           </div>
-        </a-tab-pane>
-      </a-tabs>
+        </section>
+      </div>
       <div class="bottom-config-actions">
         <a-space size="middle">
           <a-button type="primary" @click="onUpdate" v-if="componentDisabled">
@@ -366,7 +375,7 @@
 </template>
 
 <script lang="ts" setup>
-import { reactive, toRaw, ref, watch, onMounted, computed } from 'vue';
+import { reactive, toRaw, ref, watch, onMounted, computed, nextTick } from 'vue';
 import type { UnwrapRef } from 'vue';
 import { Form, Tooltip } from 'ant-design-vue';
 import type { Rule } from 'ant-design-vue/es/form';
@@ -384,6 +393,24 @@ import {
   UploadOutlined,
 } from '@ant-design/icons-vue';
 
+const settingsTabs = [
+  { key: 'sync', label: '同步配置' }, { key: 'download', label: '下载策略' },
+  { key: 'naming', label: '命名规则' }, { key: 'storage', label: '存储位置' },
+];
+const activeSettingsTab = ref('sync');
+async function handleSettingsTabKey(event: KeyboardEvent, key: string) {
+  const index = settingsTabs.findIndex(tab => tab.key === key);
+  let target = index;
+  if (event.key === 'ArrowRight') target = (index + 1) % settingsTabs.length;
+  else if (event.key === 'ArrowLeft') target = (index + settingsTabs.length - 1) % settingsTabs.length;
+  else if (event.key === 'Home') target = 0;
+  else if (event.key === 'End') target = settingsTabs.length - 1;
+  else return;
+  event.preventDefault();
+  activeSettingsTab.value = settingsTabs[target].key;
+  await nextTick();
+  document.getElementById('settings-tab-' + activeSettingsTab.value)?.focus();
+}
 // 表单引用
 const formRef = ref<FormInstance>();
 
@@ -401,6 +428,7 @@ const template_options = [
 const componentDisabled = ref(true);
 const downImgVideo = ref(true);
 const isDockerDeployment = ref(false);
+const isFpkDeployment = ref(false);
 const dockerExpansionRoots = ref<string[]>([]);
 const selectedDockerExpansionRoots = ref<string[]>([]);
 const storageRootsLoading = ref(false);
@@ -440,6 +468,7 @@ interface FormState {
   VideoEncoder: number;
   CloseNfo: boolean;
   SkipFileExistenceCheck: boolean;
+  AudioExportPath: string;
   StorageExpansionRootsText: string;
   StorageMinFreeSpaceGb: number;
   ActiveCollectStorageRootIndex: number;
@@ -451,6 +480,7 @@ interface FormState {
 
 // 表单初始数据
 const formState: UnwrapRef<FormState> = reactive({
+  AudioExportPath: '',
   Cron: '30',
   Id: '0',
   BatchCount: '10',
@@ -504,6 +534,7 @@ const loadStorageDeploymentSettings = async () => {
   try {
     const cachedVersion = api.getCachedVer();
     const version = cachedVersion?.code === 0 ? cachedVersion : await api.getVer(true);
+    isFpkDeployment.value = version?.code === 0 && version.data?.deploy === 'fnos';
     isDockerDeployment.value = version?.code === 0 && version.data?.deploy !== 'fnos';
 
     if (isDockerDeployment.value) {
@@ -577,6 +608,7 @@ const getConfig = () => {
         const parsedTemplateArr = parseTemplateToArr(fullTemplate);
 
         Object.assign(formState, {
+          AudioExportPath: res.data.audioExportPath || '',
           Cron: String(res.data.cron ?? ''),
           Id: String(res.data.id ?? res.data.Id ?? formState.Id),
           BatchCount: String(res.data.batchCount ?? ''),
@@ -2323,7 +2355,9 @@ html.dark-mode .right-column-actions {
 }
 
 /* Settings are grouped by task; keep each tab compact and easy to scan. */
-.settings-tabs :deep(.ant-tabs-nav) {
+.settings-tabs-nav {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   box-sizing: border-box;
   width: 100%;
   margin-bottom: 14px;
@@ -2331,48 +2365,39 @@ html.dark-mode .right-column-actions {
   border-radius: 12px;
   background: #f0f3f8;
 }
-.settings-tabs :deep(.ant-tabs-nav-wrap) {
-  min-width: 0;
-  flex: 1 1 0;
-}
-.settings-tabs :deep(.ant-tabs-nav::before) {
-  border-bottom: 0;
-}
-.settings-tabs :deep(.ant-tabs-tab) {
+.settings-tab-button {
   box-sizing: border-box;
   min-width: 0;
-  flex: 0 0 25%;
-  width: 25%;
+  width: 100%;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
   justify-content: center;
   margin: 0;
   padding: 9px 12px;
   border-radius: 9px;
   font-weight: 600;
 }
-.settings-tabs :deep(.ant-tabs-nav-list) {
-  display: flex;
-  flex: 1 1 auto;
-  width: 100%;
-  transition: none !important;
+.settings-tab-button:focus-visible {
+  outline: 2px solid #7539ef;
+  outline-offset: -2px;
 }
-.settings-tabs :deep(.ant-tabs-tab-active) {
+.settings-tab-active {
   background: #ffffff;
   box-shadow: 0 1px 4px rgba(30, 41, 59, 0.12);
 }
-.settings-tabs :deep(.ant-tabs-ink-bar) {
-  display: none;
-}
-html.dark-mode .settings-tabs :deep(.ant-tabs-nav) {
+html.dark-mode .settings-tabs-nav {
   background: #202037;
 }
-html.dark-mode .settings-tabs :deep(.ant-tabs-tab) {
+html.dark-mode .settings-tab-button {
   color: #b9bbc8;
 }
-html.dark-mode .settings-tabs :deep(.ant-tabs-tab:hover),
-html.dark-mode .settings-tabs :deep(.ant-tabs-tab-active .ant-tabs-tab-btn) {
+html.dark-mode .settings-tab-button:hover,
+html.dark-mode .settings-tab-active {
   color: #e7e8ef;
 }
-html.dark-mode .settings-tabs :deep(.ant-tabs-tab-active) {
+html.dark-mode .settings-tab-active {
   background: #30264a;
   box-shadow: 0 1px 5px rgba(0, 0, 0, 0.28);
 }
@@ -2537,7 +2562,7 @@ html.dark-mode .settings-tabs :deep(.ant-tabs-tab-active) {
   }
 }
 @media (max-width: 680px) {
-  .settings-tabs :deep(.ant-tabs-tab) {
+  .settings-tab-button {
     padding: 8px 4px;
     font-size: 12px;
   }
