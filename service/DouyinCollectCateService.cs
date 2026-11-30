@@ -1,4 +1,4 @@
-﻿using dy.net.model.dto;
+using dy.net.model.dto;
 using dy.net.model.entity;
 using dy.net.repository;
 
@@ -16,6 +16,13 @@ namespace dy.net.service
 
 
 
+        public Task<int> TouchSyncScanAsync(string id) => _douyinCollectCateRepository.TouchSyncScanAsync(id);
+
+        public async Task SaveSyncProgressAsync(DouyinCollectCate category)
+        {
+            if (!await _douyinCollectCateRepository.SaveSyncProgressAsync(category))
+                throw new InvalidOperationException("分类同步进度保存失败，下次将重试当前页");
+        }
         public async Task<bool> AddAsync(DouyinCollectCate cate)
         {
             return await _douyinCollectCateRepository.InsertAsync(cate);

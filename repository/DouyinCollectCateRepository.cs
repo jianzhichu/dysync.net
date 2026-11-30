@@ -59,9 +59,17 @@ namespace dy.net.repository
             });
 
             // 4. 执行更新并返回结果
-            return await Db.Updateable(cates).ExecuteCommandAsync() > 0;
+            return await Db.Updateable(cates).UpdateColumns(x => new { x.Sync, x.SaveFolder, x.UpdateTime }).ExecuteCommandAsync() > 0;
         }
 
+        public Task<int> TouchSyncScanAsync(string id) => Db.Updateable<DouyinCollectCate>().SetColumns(x => x.SyncLastScannedAt == DateTime.UtcNow).Where(x => x.Id == id).ExecuteCommandAsync();
+
+        public async Task<bool> SaveSyncProgressAsync(DouyinCollectCate category)
+        {
+            return await Db.Updateable(category).UpdateColumns(x => new
+            { x.SyncBoundaryAwemeId, x.SyncHeadCursor, x.SyncPendingBoundaryAwemeId, x.SyncHistoryCursor, x.SyncHistoryComplete, x.SyncLastScannedAt })
+                .Where(x => x.Id == category.Id).ExecuteCommandAsync() == 1;
+        }
         internal async Task<(int add, int update, int delete, bool succ)> Sync(List<DouyinCollectCate> cates, string ckId, VideoTypeEnum cateType)
         {
             // 初始化返回结果
@@ -131,7 +139,7 @@ namespace dy.net.repository
                 if (toUpdateCates.Any())
                 {
                     updateCount = await Db.Updateable(toUpdateCates)
-                        .IgnoreColumns(x => new { x.Sync, x.CreateTime, x.CookieId })
+                        .IgnoreColumns(x => new { x.Sync, x.CreateTime, x.CookieId, x.SyncBoundaryAwemeId, x.SyncHeadCursor, x.SyncPendingBoundaryAwemeId, x.SyncHistoryCursor, x.SyncHistoryComplete, x.SyncLastScannedAt })
                         .IgnoreNullColumns() // 忽略空值字段
                         .ExecuteCommandAsync();
                 }

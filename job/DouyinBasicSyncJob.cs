@@ -57,6 +57,8 @@ namespace dy.net.job
         /// </summary>
         protected string count = "18";
         private bool disposedValue;
+        private bool pageHadDownloadFailures;
+        private CategoryScanBudget categoryScanBudget;
         private readonly Dictionary<string, DouyinVideo> pendingReplacements = new();
 
         #endregion
@@ -514,6 +516,7 @@ namespace dy.net.job
         /// <returns>一个表示异步操作的任务</returns>
         protected async Task ProcessSyncUserCookie(DouyinCookie cookie, AppConfig config, CancellationToken cancellationToken)
         {
+            categoryScanBudget = new CategoryScanBudget(config.BatchCount);
             try
             {
                 switch (VideoType)
@@ -794,29 +797,32 @@ namespace dy.net.job
         private async Task SyncCustomListVideos(DouyinCookie cookie, AppConfig config, CancellationToken cancellationToken)
         {
             var cates = await douyinCollectCateService.GetSyncCates(cookie.Id, VideoType);
-            if (cates != null && cates.Any())
+            var budget = categoryScanBudget ??= new CategoryScanBudget(config.BatchCount);
+            foreach (var cate in cates.OrderBy(x => x.SyncLastScannedAt ?? DateTime.MinValue).ThenBy(x => x.Id))
             {
-                for (var index = 0; index < cates.Count; index++)
+                if (!budget.Available) break;
+                var syncCount = 0;
+                try
                 {
-                    var cate = cates[index];
-                    int syncCount = 0; // 本次同步成功的视频数量
-                    string cursor = "0";
-                    bool hasMore = true;
-                    (syncCount, cursor, hasMore) = await GetAndSaveViedos(cookie, config, syncCount, cursor, hasMore, null, cate, cancellationToken);
+                    syncCount = await CategoryIncrementalSync.RunAsync(cate, budget,
+                        cursor => FetchVideoData(cookie, cursor, null, cate),
+                        async data =>
+                        {
+                            var (videos, count) = await ProcessVideoList(0, cookie, data, config, cate: cate, completePage: true);
+                            var saved = videos.Count == 0 || await SaveVideos(cookie, videos) == videos.Count;
+                            return new CategoryIncrementalSync.PageResult(saved && !pageHadDownloadFailures, saved ? count : 0);
+                        },
+                        () => douyinCollectCateService.SaveSyncProgressAsync(cate), GetNextCursor,
+                        () => DelayBetweenRequestsAsync(cancellationToken, 2, 9), cancellationToken);
                     await HandleSyncCompletion(cookie, syncCount, null, cate);
-
-                    if (index < cates.Count - 1)
-                    {
-                        await DelayBetweenRequestsAsync(cancellationToken);
-                    }
                 }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
+                catch (Exception ex) { Log.Warning(ex, "分类同步暂停并保留断点 {CategoryId} {CategoryName}", cate.Id, cate.Name); }
+                // Only update fairness metadata here, never persist an uncommitted progress transition.
+                await douyinCollectCateService.TouchSyncScanAsync(cate.Id);
             }
-            else
-            {
-                Serilog.Log.Information($"[{cookie.UserName}][{VideoType.GetDesc()}]没有查询到需要同步的抖音授权账号");
-            }
+            Log.Information("[{UserName}][{Type}]本轮分类扫描结束：{Pages} 页，下载 {Downloads} 条；预算耗尽时下轮续扫", cookie.UserName, VideoType.GetDesc(), budget.Pages, budget.Downloads);
         }
-
         private async Task<(int syncCount, string cursor, bool hasMore)> GetAndSaveViedos(DouyinCookie cookie, AppConfig config, int syncCount, string cursor, bool hasMore, DouyinFollowed followed = null, DouyinCollectCate cate = null, CancellationToken cancellationToken = default)
         {
             // 循环获取视频数据
@@ -955,6 +961,7 @@ namespace dy.net.job
         /// <returns>处理后的视频实体列表</returns>
         protected async Task<(List<DouyinVideo> videos, int currentCount)> ProcessVideoList(int syncCount1, DouyinCookie cookie, DouyinVideoInfoResponse data, AppConfig config, DouyinFollowed followed = null, DouyinCollectCate cate = null, bool completePage = false)
         {
+            pageHadDownloadFailures = false;
             int syncCount = 0;
             var videos = new List<DouyinVideo>();
             var awemeIds = data.AwemeList
@@ -998,6 +1005,10 @@ namespace dy.net.job
                 // 查询数据库中是否已存在该视频（通过 AwemeId 唯一标识）
                 existingVideos.TryGetValue(item.AwemeId, out var exitVideo);
 
+                // Record-only skips must not touch the filesystem. Promotion is an explicit storage change.
+                if (exitVideo != null && config.SkipFileExistenceCheck
+                    && !(cookie.UseCollectFolder && VideoType == VideoTypeEnum.dy_custom_collect && exitVideo.ViedoType == VideoTypeEnum.dy_collects))
+                    continue;
                 var existingFileExists = exitVideo != null
                     && !string.IsNullOrWhiteSpace(exitVideo.VideoSavePath)
                     && File.Exists(exitVideo.VideoSavePath);
@@ -1009,7 +1020,7 @@ namespace dy.net.job
                 }
 
                 if (!await EnsureStorageCapacityAsync(cookie, config))
-                    continue;
+                { pageHadDownloadFailures = true; continue; }
 
                 if (exitVideo != null && !existingFileExists && (exitVideo.OnlyImgOrOnlyMp3 || (exitVideo.VideoUrl == "/" && exitVideo.IsMergeVideo == 1)))
                     continue;
@@ -1148,6 +1159,9 @@ namespace dy.net.job
                         }
                     }
                 }
+                var graphicIntentionallyDisabled = item.Images?.Count > 0 && !config.DownImageVideo && !config.DownImage && !config.DownMp3 && !config.DownDynamicVideo;
+                if (!graphicIntentionallyDisabled && !videos.Any(x => x.AwemeId == item.AwemeId))
+                    pageHadDownloadFailures = true;
             }
             return (videos, syncCount);
         }

@@ -1,4 +1,4 @@
-﻿using dy.net.model.dto;
+using dy.net.model.dto;
 using SqlSugar;
 
 namespace dy.net.model.entity
@@ -65,5 +65,16 @@ namespace dy.net.model.entity
         /// 总集数
         /// </summary>
         public int Total { get; set; }
+        [SugarColumn(Length = 200, IsNullable = true)]
+        public string SyncBoundaryAwemeId { get; set; }
+        [SugarColumn(Length = 1000, IsNullable = true)]
+        public string SyncHeadCursor { get; set; }
+        [SugarColumn(Length = 200, IsNullable = true)]
+        public string SyncPendingBoundaryAwemeId { get; set; }
+        [SugarColumn(Length = 1000, IsNullable = true)]
+        public string SyncHistoryCursor { get; set; }
+        public bool SyncHistoryComplete { get; set; }
+        [SugarColumn(IsNullable = true)]
+        public DateTime? SyncLastScannedAt { get; set; }
     }
 }

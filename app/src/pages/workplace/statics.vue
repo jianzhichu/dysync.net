@@ -115,13 +115,13 @@
 
         <div class="stats-content">
           <div class="authors-grid">
-            <div class="author-card" v-for="author in authors" :key="`${author.uperId || ''}-${author.name}`" @dblclick="handleDeleteItem(author)">
+            <div class="author-card" v-for="author in authors" :key="`${author.uperId || ''}-${author.name}`">
               <div class="author-info-row">
                 <div class="author-avatar author-open-link" role="link" tabindex="0" @click.stop="openAuthorFeed(author)" @dblclick.stop @keydown.enter.stop="openAuthorFeed(author)">
                   <img :src="author.icon" alt="作者头像" />
                 </div>
                 <div class="author-info">
-                  <h3 class="author-name author-open-link" role="link" tabindex="0" @click.stop="openAuthorFeed(author)" @dblclick.stop @keydown.enter.stop="openAuthorFeed(author)">{{ author.name }}</h3>
+                  <h3 class="author-name author-open-link" role="button" tabindex="0" title="双击删除该作者所有视频" @dblclick.stop="handleDeleteItem(author)" @keydown.enter.stop="handleDeleteItem(author)">{{ author.name }}</h3>
                   <p class="author-stats">同步数量: {{ author.count }}</p>
                 </div>
               </div>
