@@ -600,7 +600,6 @@ namespace dy.net.service
             CancellationToken cancellationToken,
             TimeSpan streamTimeout)
         {
-            DateTime lastStreamActivity = DateTime.UtcNow;
             string actualSavePath = savePath;
             string detectedExtension = string.Empty;
 
@@ -629,8 +628,6 @@ namespace dy.net.service
                     HttpCompletionOption.ResponseHeadersRead,
                     cancellationToken).ConfigureAwait(false);
                 response.EnsureSuccessStatusCode();
-
-                long? totalBytes = response.Content.Headers.ContentLength;
 
                 // 检测文件类型
                 var ext = Path.GetExtension(savePath);
@@ -668,17 +665,29 @@ namespace dy.net.service
                 var buffer = System.Buffers.ArrayPool<byte>.Shared.Rent(8192); // 复用缓冲区
                 try
                 {
-                    int bytesRead;
-                    long totalRead = 0;
-
-                    while ((bytesRead = await responseStream.ReadAsync(buffer, 0, buffer.Length, cancellationToken).ConfigureAwait(false)) > 0)
+                    using var readTimeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                    while (true)
                     {
-                        if (DateTime.UtcNow - lastStreamActivity > streamTimeout)
-                            throw new TimeoutException($"流读取超时（{streamTimeout.TotalSeconds}秒无数据）");
+                        // ResponseHeadersRead 只对响应头应用 HttpClient.Timeout，响应体需要独立的空闲超时。
+                        int bytesRead;
+                        readTimeout.CancelAfter(streamTimeout);
+                        try
+                        {
+                            bytesRead = await responseStream.ReadAsync(buffer, 0, buffer.Length, readTimeout.Token).ConfigureAwait(false);
+                        }
+                        catch (OperationCanceledException ex) when (readTimeout.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+                        {
+                            throw new TimeoutException($"流读取超时（{streamTimeout.TotalSeconds}秒无数据）", ex);
+                        }
+                        finally
+                        {
+                            readTimeout.CancelAfter(Timeout.InfiniteTimeSpan);
+                        }
+
+                        if (bytesRead == 0)
+                            break;
 
                         await fileStream.WriteAsync(buffer, 0, bytesRead, cancellationToken).ConfigureAwait(false);
-                        totalRead += bytesRead;
-                        lastStreamActivity = DateTime.UtcNow;
                     }
 
                     await fileStream.FlushAsync(cancellationToken).ConfigureAwait(false);
