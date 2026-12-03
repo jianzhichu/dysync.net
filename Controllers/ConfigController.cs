@@ -79,6 +79,22 @@ namespace dy.net.Controllers
             }
         }
 
+        /// <summary>保存当前 Compose 数据库连接，供解除环境变量绑定后继续连接旧库。</summary>
+        [HttpPost("database/prepare-migration")]
+        public IActionResult PrepareDatabaseMigration()
+        {
+            try
+            {
+                databaseMigrationService.PrepareMigration();
+                return ApiResult.Success(new { message = "当前数据库连接已保存。移除 Compose 数据库变量后重建，仍会连接原数据库。" });
+            }
+            catch (Exception ex)
+            {
+                Serilog.Log.Warning("准备数据库迁移失败：{ErrorType}", ex.GetType().Name);
+                return ApiResult.Fail("无法保存当前数据库连接，请检查持久化目录写入权限和后台日志");
+            }
+        }
+
         /// <summary>将当前数据库的业务数据迁移到 SQLite/MySQL/PostgreSQL。</summary>
         [HttpPost("database/migrate")]
         public IActionResult MigrateDatabase([FromBody] DatabaseMigrationRequest request)
@@ -120,74 +136,53 @@ namespace dy.net.Controllers
         /// 导出配置
         /// </summary>
         /// <returns></returns>
+        private static readonly SemaphoreSlim BackupImportGate = new(1, 1);
+
         [HttpGet("exportConf")]
-        public async Task<IActionResult> ExportConf()
-        {
-
-            // 1. 组装导出数据
-            var dto = new AppConfigImportDto()
-            {
-                follows = await douyinFollowService.GetHandFollows(),
-                conf = commonService.GetConfig(),
-                cookies = await douyinCookieService.GetAllAsync()
-            };
-
-            return ApiResult.Success(dto);
-
-        }
-
+        public async Task<IActionResult> ExportConf([FromServices] ConfigurationBackupService backups)
+            => ApiResult.Success(await backups.ExportAsync());
 
         [HttpPost("importConf")]
-        public async Task<IActionResult> ImportConf(AppConfigImportDto dto)
+        public async Task<IActionResult> ImportConf([FromBody] System.Text.Json.JsonElement data,
+            [FromServices] ConfigurationBackupService backups,
+            [FromServices] Quartz.ISchedulerFactory schedulerFactory)
         {
-            if (dto == null)
-                return ApiResult.Fail("json数据为空");
-
-            await HandleFollowsImport(dto.follows);
-            await HandleConfigImport(dto.conf);
-            await HandleCookiesImport(dto.cookies);
-
-            return ApiResult.Success();
-        }
-
-        private async Task HandleFollowsImport(List<DouyinFollowed> follows)
-        {
-            if (follows?.Count > 0)
+            if (!await BackupImportGate.WaitAsync(0)) return ApiResult.Fail("正在导入配置，请稍候");
+            Quartz.IScheduler scheduler = null;
+            var resume = false;
+            try
             {
-                var added = await douyinFollowService.AddHandFollows(follows);
-                if (added)
-                    Serilog.Log.Debug("关注列表导入成功");
+                scheduler = await schedulerFactory.GetScheduler();
+                resume = !scheduler.InStandbyMode;
+                await scheduler.Standby();
+                if ((await scheduler.GetCurrentlyExecutingJobs()).Count > 0)
+                    return ApiResult.Fail("同步任务正在运行，请等待本轮任务结束后再导入配置");
+                await backups.ImportAsync(data);
+                try
+                {
+                    var config = commonService.GetConfig();
+                    if (config != null && !await quartzJobService.InitOrReStartAllJobs(config.Cron.ToString()))
+                        return ApiResult.Success(new { message = "配置已导入；同步调度未启动，请检查账号启用状态和日志，必要时重启服务" });
+                }
+                catch (Exception ex)
+                {
+                    Serilog.Log.Error(ex, "配置已导入，但刷新同步调度失败");
+                    return ApiResult.Success(new { message = "配置已导入，但刷新同步调度失败，请重启服务" });
+                }
+                return ApiResult.Success(new { message = "配置导入成功，已刷新同步调度" });
+            }
+            catch (Exception ex)
+            {
+                Serilog.Log.Warning("配置导入失败：{ErrorType}", ex.GetType().Name);
+                return ApiResult.Fail(ex is InvalidOperationException ? ex.Message : "配置导入失败，请检查备份格式和后台日志；本次数据写入已回滚");
+            }
+            finally
+            {
+                try { if (resume && scheduler != null) await scheduler.Start(); }
+                finally { BackupImportGate.Release(); }
             }
         }
 
-        private async Task HandleConfigImport(AppConfig conf)
-        {
-            if (conf == null) return;
-
-            if (conf.BatchCount > 30)
-            {
-                Serilog.Log.Debug("对不起，为了项目能长久稳定运行，还是最大不要超过30吧。。。");
-                conf.BatchCount = 30;
-            }
-
-            var updated = await commonService.UpdateConfig(conf);
-            if (updated)
-                Serilog.Log.Debug("系统配置导入成功");
-        }
-
-        private async Task HandleCookiesImport(List<DouyinCookie> cookies)
-        {
-            if (cookies?.Count > 0)
-            {
-                var imported = await douyinCookieService.ImportCookies(cookies);
-                if (imported)
-                    Serilog.Log.Debug("抖音Cookie配置导入成功");
-            }
-        }
-        /// <summary>
-        /// 分页查询
-        /// </summary>
-        /// <returns>分页结果</returns>
         [HttpPost("paged")]
         public async Task<IActionResult> GetPagedAsync(
            PageRequestDto dto)
@@ -259,6 +254,13 @@ namespace dy.net.Controllers
             return ApiResult.Success();
         }
 
+
+        /// <summary>Checks QR browser availability without creating a login session.</summary>
+        [HttpGet("qr/available")]
+        public async Task<IActionResult> GetQrLoginAvailability(CancellationToken cancellationToken)
+        {
+            return ApiResult.Success(new { available = await dy.net.utils.QrBrowserProvider.IsAvailableAsync(cancellationToken) });
+        }
 
         /// <summary>
         /// 开始扫码登录：后台打开抖音登录页，返回会话 id
@@ -440,7 +442,7 @@ namespace dy.net.Controllers
                 if (result)
                 {
                     await ReStartJobAsync();
-                    return ApiResult.Success();
+                    return ApiResult.Success(new { id = dyUserCookies.Id });
                 }
                 return ApiResult.Fail("添加失败");
             }
@@ -450,7 +452,7 @@ namespace dy.net.Controllers
                 if (result)
                 {
                     await ReStartJobAsync();
-                    return ApiResult.Success();
+                    return ApiResult.Success(new { id = dyUserCookies.Id });
                 }
                 return ApiResult.Fail("更新失败");
             }

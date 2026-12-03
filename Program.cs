@@ -170,6 +170,9 @@ namespace dy.net
             services.AddScoped<DatabaseMigrationService>();
             services.AddSingleton<ApplicationRestartService>();
             services.AddSingleton<ImageUpdateService>();
+            services.AddSingleton<ContainerUpdateService>();
+            services.AddScoped<ConfigurationBackupService>();
+            services.AddScoped<AuthorSuggestionService>();
             services.AddSingleton<AudioExportWorker>();
             services.AddHostedService(provider => provider.GetRequiredService<AudioExportWorker>());
             services.AddSingleton<DatabaseMigrationJobService>();

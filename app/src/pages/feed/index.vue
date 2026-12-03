@@ -3,6 +3,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } 
 import { useRoute, useRouter } from 'vue-router';
 import { useApiStore } from '@/store';
 import FeedPlayer from './FeedPlayer.vue';
+import AuthorAutocomplete from '@/components/AuthorAutocomplete.vue';
 import type { FeedItem } from './FeedPlayer.vue';
 
 // 与后端 DouyinFeedSummaryDto 保持一致
@@ -576,7 +577,7 @@ onBeforeUnmount(() => {
         </div>
         <label class="md-search">
           <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" /></svg>
-          <input v-model="authorKeywordInput" type="search" placeholder="搜索博主" autocomplete="off" />
+          <AuthorAutocomplete v-model:value="authorKeywordInput" :account-id="cookieId" placeholder="搜索博主" borderless />
         </label>
       </div>
 
@@ -667,7 +668,7 @@ onBeforeUnmount(() => {
           </div>
           <label class="md-search">
             <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" /></svg>
-            <input v-model="keywordInput" type="search" placeholder="搜索标题或博主" autocomplete="off" />
+            <AuthorAutocomplete v-model:value="keywordInput" :account-id="cookieId" placeholder="搜索标题或博主" borderless />
           </label>
         </div>
       </template>
@@ -736,7 +737,7 @@ onBeforeUnmount(() => {
 @panel: #252632;
 
 .my-douyin {
-  min-height: calc(100vh - 140px);
+  min-height: 0;
   padding: 20px clamp(12px, 3vw, 32px) 40px;
   color: #f1f2f6;
   border-radius: 16px;

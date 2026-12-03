@@ -148,6 +148,20 @@ FN 桌面版不使用 Docker 挂载：扩展存储根目录直接填写设备上
 
 ### latest 镜像更新检查
 
+版本弹窗支持可选的「一键更新」：检测到更新且配置了更新服务后显示按钮，点击后由独立 Watchtower 服务拉取当前镜像并重建 dysync 容器，保留原有挂载和配置。更新期间会短暂断开连接，稍后刷新页面查看版本。飞牛本地安装仍通过应用中心更新。
+
+使用仓库的 `docker-compose.yml`，把 `DYSYNC_UPDATER_TOKEN` 和 `WATCHTOWER_HTTP_API_TOKEN` 的示例值都替换成同一段至少 32 位的随机字母和数字。直接写在 Compose 中，无需创建 `.env` 文件，也无需在 NAS 终端生成密钥。然后在 NAS 的 Docker 项目界面保存并重新部署，更新服务会默认启动；使用命令行时运行：
+
+```sh
+docker compose up -d
+```
+
+已有部署需先更新 Compose 配置并重建一次容器，之后才能使用页面更新。可选更新容器挂载 Docker socket，仅管理带有 dysync scope 和 enable 标签的容器，不对主机发布接口端口。未设置密钥时页面不显示更新按钮。默认只在点击按钮时更新，不定时自动安装，不更新扫码浏览器。扫码浏览器通过 Compose 内网独立连接，避免应用重建后丢失共享网络。自定义部署需配置 `DYSYNC_UPDATER_URL`、`DYSYNC_UPDATER_TOKEN`，并确保更新服务只管理当前应用。
+
+更新接口按 [Watchtower HTTP API](https://containrrr.dev/watchtower/http-api-mode/) 调用。若请求中断或更新失败，请检查 `docker compose logs dysync-updater`；不要把请求提交成功当作安装完成。
+
+一键更新入口还会检查更新服务是否实际可用：未启动容器、连接失败或密钥不匹配时自动隐藏，版本查看仍可使用。每次打开版本弹窗会重新检测。更新服务需保留 `--http-api-metrics` 参数，应用通过只读指标接口检查连接，不会在检测时触发更新。
+
 `latest` 按镜像构建时间判断更新，不与数字版本直接比较。项目的 `build-all.ps1` 会自动传入 `BUILD_TIME`；其他构建流程也需要传入 UTC 时间，例如：
 
 ```powershell
@@ -159,11 +173,11 @@ docker build --build-arg "BUILD_TIME=$imageBuildTime" -t dysync:latest .
 更新检查统一以腾讯云为准，Docker Hub 部署也查询腾讯云同架构、同标签的镜像。两边发版需同步推送相同构建内容和时间标识。无需配置镜像来源，旧的 DYSYNC_IMAGE_SOURCE 设置不再影响更新检查。新版客户端上线前应先更新 jzc.api，旧版字符串列表接口继续保留。
 ### Docker Compose 运行（推荐）
 
-项目根目录已提供完整的 `docker-compose.yml`，包含应用和扫码浏览器服务。部署前请按实际环境修改 NAS 卷路径、数据库连接信息；ARM64 设备请切换到 ARM 镜像。确认配置后，在项目根目录执行：
+项目根目录已提供完整的 `docker-compose.yml`，默认包含应用和一键更新服务，扫码浏览器默认关闭。部署前请按实际环境修改 NAS 卷路径、数据库连接信息和两处更新密钥；ARM64 设备请切换到 ARM 镜像。需要扫码时，同时取消 `QrBrowserUrl` 和 `dysync-chrome` 服务的注释。`watchtower.enable=true` 表示允许更新主程序，更新服务自身设置 `false`，不参与更新。可在 NAS 界面直接部署，也可使用命令行：
 
 <span style="color: red; font-weight: bold;">需要注意：unraid玩家可能需要增加 user配置 --user 1000:100</span>
 
-```bash
+```yaml
 services:
   dysync:
     image: ccr.ccs.tencentyun.com/jianzhichu/dysync:latest
@@ -174,10 +188,14 @@ services:
     ports:
       - "10101:10101"
     environment:
-      # 扫码登录用的 Chromium 调试地址；浏览器服务与本服务共享网络命名空间。
-      - QrBrowserUrl=http://127.0.0.1:9222
+      # 通过 Compose 内网连接扫码浏览器，应用更新后仍可重新连接。
+      # - QrBrowserUrl=http://dysync-chrome:9222
       - COMPlus_GCServer=0
       - COMPlus_GCConserveMemory=1
+      # 一键更新：将这里和下方 WATCHTOWER_HTTP_API_TOKEN 改为相同的随机字符串。
+      # 建议至少 32 位字母和数字，无需创建 .env 文件。
+      - DYSYNC_UPDATER_URL=http://dysync-updater:8080
+      - DYSYNC_UPDATER_TOKEN=ChangeMeToYourOwnRandomToken32Chars
       # 按实际数据库设置修改以下连接信息。
       - DB_TYPE=MySql
       - DB_HOST=192.168.2.11
@@ -198,7 +216,10 @@ services:
       - /vol2/1000/media/dysync/dy2/collect:/app/collect2
       - /vol2/1000/media/dysync/dy2/fav:/app/favorite2
       - /vol2/1000/media/dysync/dy2/up:/app/uper2
-    network_mode: bridge
+    labels:
+      # 允许更新主程序，只由 scope=dysync 的更新服务管理。
+      - "com.centurylinklabs.watchtower.enable=true"
+      - "com.centurylinklabs.watchtower.scope=dysync"
     dns:
       - 223.5.5.5
       - 114.114.114.114
@@ -206,20 +227,42 @@ services:
     # devices:
     #   - /dev/dri:/dev/dri
 
-  dysync-chrome:
-    image: chromedp/headless-shell:latest
-    container_name: dysync-chrome
+  dysync-updater:
+    image: containrrr/watchtower:1.7.1
     restart: unless-stopped
-    depends_on:
-      - dysync
-    # 只在 dysync 的容器网络内开放调试端口，不要映射到 NAS 主机。
-    network_mode: "service:dysync"
-    # 如需验证码画面显示中文，可挂载包含 .ttf/.otf/.ttc 的字体目录。
-    # volumes:
-    #   - /vol2/1000/media/dysync/fonts:/usr/share/fonts/truetype/dysync:ro
+    # 只在网页点击一键更新时执行，不定时自动安装。
+    command: --http-api-update --http-api-metrics --label-enable --scope dysync
+    environment:
+      - WATCHTOWER_HTTP_API_TOKEN=ChangeMeToYourOwnRandomToken32Chars
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    labels:
+      # 更新服务不更新自身。
+      - "com.centurylinklabs.watchtower.enable=false"
 
+  # 可选扫码登录：同时取消上方 QrBrowserUrl 和以下服务的注释。
+  # dysync-chrome:
+  #   image: chromedp/headless-shell:latest
+  #   container_name: dysync-chrome
+  #   restart: unless-stopped
+  #   depends_on:
+  #     - dysync
+  #   # 只在 Compose 内网开放调试端口，不要映射到 NAS 主机。
+  #   # 如需验证码画面显示中文，可挂载包含 .ttf/.otf/.ttc 的字体目录。
+  #   # volumes:
+  #   #   - /vol2/1000/media/dysync/fonts:/usr/share/fonts/truetype/dysync:ro
 ```
 
+
+### Compose 部署迁移数据库
+
+不要先把 Compose 改成新库连接，这只会直接切换连接，不会复制旧数据。
+
+1. 保持当前旧库连接，在“数据库迁移”页面点击“准备迁移”。系统会将当前连接保存到持久化的 `db/database.json`，当前运行的连接不变。
+2. 保留原 `/app/db` 挂载。在 NAS 的 Compose 项目界面删除全部数据库变量：`DB_TYPE`、`DB_CONNECTION_STRING`、`DB_HOST`、`DB_PORT`、`DB_NAME`、`DB_USER`、`DB_PASSWORD`，然后保存并重新部署。
+3. 重建后应用从保存的配置继续连接旧库。在页面点击“迁移数据库”，填写目标连接。系统暂停同步、复制业务数据，成功后保存新连接并重启；原库保留，目标业务表必须为空。
+
+迁移完成后可以继续由页面管理数据库，无需再添加数据库环境变量。若重新添加这些变量，它们会优先覆盖页面保存的连接。配置文件中包含连接凭据，请保留在原持久化目录中。
 
 ## 🚀 5. 软件截图
 
@@ -277,7 +320,7 @@ services:
 
 13. ✅ 增加永久删除功能，删除后，以后不会再同步该视频
 
-14. ✅ 增加配置项及关注列表（手动添加部分）导出导入功能
+14. ✅ 配置导出导入支持系统配置、全部账号、关注列表及收藏夹/合集/短剧设置（包括自动导出音频）。新版备份包含格式版本与导出时间，兼容旧备份；导入按账号和分类合并，保留未提供的新字段及已有同步进度，不删除备份外的账号。写入失败整批回滚，成功后刷新调度。正在同步时需等本轮任务结束再导入。此功能不包含视频文件、视频数据库记录、音频任务、数据库连接或 Compose 环境变量；新记录不恢复同步断点。备份包含账号 Cookie。
 
 15. ✅ 支持移动端
 

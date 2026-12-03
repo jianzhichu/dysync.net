@@ -6,16 +6,16 @@
         <div>
           <div class="database-title-row">
             <span class="database-title">数据库迁移</span>
-            <span class="background-badge">后台执行</span>
           </div>
-          <div class="database-description">在 SQLite、MySQL 与 PostgreSQL 之间安全迁移业务数据</div>
+          <div class="database-description">支持在 SQLite、MySQL 与 PostgreSQL 之间安全迁移业务数据</div>
         </div>
       </div>
       <a-space class="database-actions">
         <a-button :loading="progressLoading" :disabled="refreshRemaining > 0" @click="refreshProgress">
           {{ refreshRemaining > 0 ? `${refreshRemaining} 秒后可刷新` : '刷新迁移进度' }}
         </a-button>
-        <a-button type="primary" :disabled="jobRunning || !status.canMigrate" @click="openMigration">迁移数据库</a-button>
+        <a-button v-if="status.canMigrate" type="primary" :disabled="jobRunning" @click="openMigration">迁移数据库</a-button>
+        <a-button v-else type="primary" :loading="preparing" :disabled="jobRunning || statusLoading" @click="prepareMigration">准备迁移</a-button>
       </a-space>
     </div>
 
@@ -36,13 +36,7 @@
       </div>
     </div>
 
-    <a-alert
-      v-if="!status.canMigrate"
-      type="info"
-      show-icon
-      message="当前数据库由 Docker Compose 环境变量固定；修改数据库请更新 Compose 配置并重建容器。"
-      class="environment-database-tip"
-    />
+    <a-alert v-if="!status.canMigrate" type="info" show-icon message="当前连接由 Compose 管理。请先点“准备迁移”保存旧库连接，再移除 Compose 数据库变量并重建；不要直接改成新库，否则会跳过数据迁移。" class="environment-database-tip" />
 
     <div v-if="migrationStatus.state !== 'Idle'" class="migration-progress">
       <div class="migration-progress-header">
@@ -54,10 +48,7 @@
           更新时间：{{ formatTime(migrationStatus.updatedAt) }}
         </span>
       </div>
-      <a-progress
-        :percent="Number(migrationStatus.progressPercent || 0)"
-        :status="migrationStatus.state === 'Failed' ? 'exception' : migrationStatus.state === 'Succeeded' ? 'success' : 'active'"
-      />
+      <a-progress :percent="Number(migrationStatus.progressPercent || 0)" :status="migrationStatus.state === 'Failed' ? 'exception' : migrationStatus.state === 'Succeeded' ? 'success' : 'active'" />
       <div class="migration-progress-detail">
         <span>目标：{{ migrationStatus.targetDbType || '-' }}</span>
         <span>数据：{{ migrationStatus.migratedRows || 0 }} / {{ migrationStatus.totalRows || 0 }} 行</span>
@@ -82,40 +73,38 @@
       </div>
     </div>
   </a-card>
-  <a-modal
-    v-model:visible="visible"
-    :width="720"
-    :confirm-loading="migrating"
-    ok-text="确认并开始后台迁移"
-    cancel-text="暂不迁移"
-    :mask-closable="false"
-    :keyboard="!migrating"
-    :body-style="{ padding: '14px 24px 16px' }"
-    wrap-class-name="database-migration-modal"
-    @ok="migrate"
-  >
+  <a-modal v-model:visible="visible" :width="720" :confirm-loading="migrating" ok-text="确认并开始迁移" cancel-text="暂不迁移" :mask-closable="false" :keyboard="!migrating" :body-style="{ padding: '14px 24px 16px' }" wrap-class-name="database-migration-modal" @ok="migrate">
     <template #title>
       <div class="modal-title-wrap">
         <span class="modal-title-icon">⇄</span>
         <div>
           <div class="modal-title">迁移数据库</div>
-          <div class="modal-subtitle">{{ status.dbType }} → {{ form.dbType }} · 创建可追踪的后台迁移任务</div>
+          <div class="modal-subtitle">{{ status.dbType }} → {{ form.dbType }} · 创建可追踪的迁移任务</div>
         </div>
       </div>
     </template>
 
-    <a-alert type="info" show-icon message="系统会暂停新同步任务并等待运行中的任务结束，再在后台迁移；你可以关闭弹窗后手动刷新进度。" class="migration-alert" />
+    <a-alert type="info" show-icon message="系统会暂停新同步任务并等待运行中的任务结束，再迁移；你可以关闭弹窗后手动刷新进度。" class="migration-alert" />
     <a-form layout="vertical" class="migration-form">
-      <DatabaseConfigFields
-        variant="migration"
-        v-model:database-type="form.dbType"
-        v-model:host="form.host"
-        v-model:port="form.port"
-        v-model:user-name="form.userName"
-        v-model:password="form.password"
-        v-model:database-name="form.databaseName"
-      />
+      <DatabaseConfigFields variant="migration" v-model:database-type="form.dbType" v-model:host="form.host" v-model:port="form.port" v-model:user-name="form.userName" v-model:password="form.password" v-model:database-name="form.databaseName" />
     </a-form>
+  </a-modal>
+  <a-modal v-model:visible="preparationVisible" title="旧库连接已保存，接下来这样迁移" :width="680" :footer="null">
+    <ol class="migration-preparation-steps">
+      <li>保留当前 <code>/app/db</code> 的持久化挂载，不要删除或更换目录。</li>
+      <li>在 NAS 的 Compose 项目界面删除下面这些数据库变量，保存并重新部署。不要将它们改成新库连接。</li>
+    </ol>
+    <pre class="migration-environment-keys">DB_TYPE
+DB_CONNECTION_STRING
+DB_HOST
+DB_PORT
+DB_NAME
+DB_USER
+DB_PASSWORD</pre>
+    <ol start="3" class="migration-preparation-steps">
+      <li>重新打开本页面，确认当前数据库仍为 {{ status.dbType }}，点击“迁移数据库”。</li>
+      <li>填写新数据库的连接信息并开始迁移。目标业务表需为空；成功后自动重启并连接新库，原库数据保留。</li>
+    </ol>
   </a-modal>
 </template>
 
@@ -127,30 +116,70 @@ import DatabaseConfigFields from './DatabaseConfigFields.vue';
 const statusLoading = ref(false);
 const progressLoading = ref(false);
 const migrating = ref(false);
+const preparing = ref(false);
+const preparationVisible = ref(false);
+const prepareMigration = async () => {
+  if (preparing.value) return;
+  preparing.value = true;
+  try {
+    const response = await useApiStore().PrepareDatabaseMigration();
+    if (response.code !== 0) throw new Error(response.message || '保存旧库连接失败');
+    preparationVisible.value = true;
+  } catch (error: any) {
+    message.error(error?.message || '准备迁移失败，请检查持久化目录权限');
+  } finally { preparing.value = false; }
+};
 const visible = ref(false);
 const showHistory = ref(false);
 const status = reactive({ dbType: 'Sqlite', canMigrate: false });
 const migrationStatus = reactive({
-  state: 'Idle', targetDbType: '', currentTable: '', tableCount: 0, completedTables: 0,
-  totalRows: 0, migratedRows: 0, progressPercent: 0, message: '', updatedAt: '',
-  refreshIntervalSeconds: 5, history: [] as any[],
+  state: 'Idle',
+  targetDbType: '',
+  currentTable: '',
+  tableCount: 0,
+  completedTables: 0,
+  totalRows: 0,
+  migratedRows: 0,
+  progressPercent: 0,
+  message: '',
+  updatedAt: '',
+  refreshIntervalSeconds: 5,
+  history: [] as any[],
 });
 const refreshRemaining = ref(0);
 let refreshTimer: ReturnType<typeof setInterval> | null = null;
 const form = reactive({ dbType: 'MySql', host: '', port: 3306, userName: '', password: '', databaseName: '' });
 const jobRunning = computed(() => ['Queued', 'Running'].includes(migrationStatus.state));
-const stateText = computed(() => ({
-  Queued: '排队中', Running: '迁移中', Succeeded: '已完成', Failed: '失败',
-} as Record<string, string>)[migrationStatus.state] || '暂无任务');
-const stateColor = computed(() => ({
-  Queued: 'orange', Running: 'blue', Succeeded: 'green', Failed: 'red',
-} as Record<string, string>)[migrationStatus.state] || 'default');
+const stateText = computed(
+  () =>
+    ((
+      {
+        Queued: '排队中',
+        Running: '迁移中',
+        Succeeded: '已完成',
+        Failed: '失败',
+      } as Record<string, string>
+    )[migrationStatus.state] || '暂无任务')
+);
+const stateColor = computed(
+  () =>
+    ((
+      {
+        Queued: 'orange',
+        Running: 'blue',
+        Succeeded: 'green',
+        Failed: 'red',
+      } as Record<string, string>
+    )[migrationStatus.state] || 'default')
+);
 const loadStatus = async () => {
   statusLoading.value = true;
   try {
     const response = await useApiStore().GetDatabaseStatus();
     if (response.code === 0 && response.data) Object.assign(status, response.data);
-  } finally { statusLoading.value = false; }
+  } finally {
+    statusLoading.value = false;
+  }
 };
 const startRefreshCooldown = (seconds = migrationStatus.refreshIntervalSeconds || 5) => {
   refreshRemaining.value = Math.max(1, Number(seconds));
@@ -203,9 +232,11 @@ const migrate = async () => {
     message.success('迁移任务已提交到后台，请稍后刷新查看进度', 5);
   } catch (error: any) {
     message.error(error?.response?.data?.message || error?.message || '数据库迁移失败', 8);
-  } finally { migrating.value = false; }
+  } finally {
+    migrating.value = false;
+  }
 };
-const formatTime = (value: string) => value ? new Date(value).toLocaleString() : '-';
+const formatTime = (value: string) => (value ? new Date(value).toLocaleString() : '-');
 onMounted(async () => {
   await loadStatus();
   await refreshProgress();
@@ -216,40 +247,216 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
-.database-panel { margin: 0 0 16px; overflow: hidden; border: 1px solid #e8edf3; border-radius: 14px; box-shadow: 0 8px 28px rgba(32, 56, 85, .06); }
-.database-panel-header { display: flex; align-items: center; justify-content: space-between; gap: 20px; }
-.database-heading { display: flex; align-items: center; gap: 13px; }
-.database-heading-icon { display: inline-flex; align-items: center; justify-content: center; width: 42px; height: 42px; border-radius: 12px; background: linear-gradient(145deg, #1677ff, #69a9ff); color: #fff; font-size: 12px; font-weight: 800; letter-spacing: -.5px; box-shadow: 0 6px 14px rgba(22, 119, 255, .2); }
-.database-title-row { display: flex; align-items: center; gap: 8px; }
-.database-title { color: #182235; font-size: 17px; font-weight: 700; }
-.background-badge { padding: 2px 7px; border-radius: 999px; background: #eef6ff; color: #1677ff; font-size: 11px; }
-.database-description { margin-top: 3px; color: #7e8998; font-size: 13px; }
-.database-overview { display: flex; align-items: stretch; margin-top: 18px; padding: 13px 16px; border: 1px solid #edf0f4; border-radius: 11px; background: #fafbfd; }
-.overview-item { display: flex; min-width: 130px; flex: 1; flex-direction: column; gap: 3px; }
-.overview-label { color: #929ba8; font-size: 11px; }
-.overview-value { display: flex; align-items: center; gap: 7px; color: #273246; font-size: 14px; font-weight: 600; }
-.status-dot { width: 7px; height: 7px; border-radius: 50%; background: #52c41a; box-shadow: 0 0 0 3px rgba(82, 196, 26, .12); }
-.overview-divider { width: 1px; margin: 0 20px; background: #e7ebf0; }
-.migration-progress { margin-top: 16px; padding: 15px; border: 1px solid #e5edf8; border-radius: 11px; background: #fbfdff; }
-.migration-progress-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 8px; }
-.migration-progress-detail { display: flex; flex-wrap: wrap; gap: 8px 20px; color: #6b7280; font-size: 13px; }
-.migration-history { margin-top: 12px; }
-.history-toggle { display: flex; width: 100%; align-items: center; justify-content: space-between; padding: 10px 12px; border: 0; border-radius: 9px; background: #f7f9fb; color: #526071; font-size: 13px; cursor: pointer; }
-.history-toggle:hover { background: #f0f5fb; color: #1677ff; }
-.migration-history-list { max-height: 240px; overflow-y: auto; }
-.migration-history-item { display: grid; grid-template-columns: 64px minmax(150px, 1fr) minmax(110px, auto) minmax(150px, auto); align-items: center; gap: 10px; padding: 7px 0; border-bottom: 1px dashed #f0f0f0; color: #6b7280; font-size: 13px; }
-.updated-at { color: #9ca3af; font-size: 12px; }
-.modal-title-wrap { display: flex; align-items: center; gap: 11px; }
-.modal-title-icon { display: inline-flex; align-items: center; justify-content: center; width: 34px; height: 34px; border-radius: 10px; background: #eaf3ff; color: #1677ff; font-size: 20px; }
-.modal-title { color: #192235; font-size: 16px; font-weight: 700; }
-.modal-subtitle { margin-top: 1px; color: #8a94a2; font-size: 11px; font-weight: 400; }
-.migration-alert { margin-bottom: 12px; border-radius: 9px; }
-.migration-form { padding: 2px 2px 0; }
+.migration-preparation-steps { padding-left: 22px; line-height: 1.8; }
+.migration-preparation-steps li { margin-bottom: 10px; }
+.migration-environment-keys { margin: 12px 0 16px 22px; padding: 12px 16px; border-radius: 8px; background: rgba(124, 58, 237, 0.06); font-size: 12px; }
+.database-panel {
+  margin: 0 0 16px;
+  overflow: hidden;
+  border: 1px solid #e8edf3;
+  border-radius: 14px;
+  box-shadow: 0 8px 28px rgba(32, 56, 85, 0.06);
+}
+.database-panel-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+}
+.database-heading {
+  display: flex;
+  align-items: center;
+  gap: 13px;
+}
+.database-heading-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 42px;
+  height: 42px;
+  border-radius: 12px;
+  background: linear-gradient(145deg, #1677ff, #69a9ff);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: -0.5px;
+  box-shadow: 0 6px 14px rgba(22, 119, 255, 0.2);
+}
+.database-title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.database-title {
+  color: #182235;
+  font-size: 17px;
+  font-weight: 700;
+}
+.background-badge {
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: #eef6ff;
+  color: #1677ff;
+  font-size: 11px;
+}
+.database-description {
+  margin-top: 3px;
+  color: #7e8998;
+  font-size: 13px;
+}
+.database-overview {
+  display: flex;
+  align-items: stretch;
+  margin-top: 18px;
+  padding: 13px 16px;
+  border: 1px solid #edf0f4;
+  border-radius: 11px;
+  background: #fafbfd;
+}
+.overview-item {
+  display: flex;
+  min-width: 130px;
+  flex: 1;
+  flex-direction: column;
+  gap: 3px;
+}
+.overview-label {
+  color: #929ba8;
+  font-size: 11px;
+}
+.overview-value {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: #273246;
+  font-size: 14px;
+  font-weight: 600;
+}
+.status-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #52c41a;
+  box-shadow: 0 0 0 3px rgba(82, 196, 26, 0.12);
+}
+.overview-divider {
+  width: 1px;
+  margin: 0 20px;
+  background: #e7ebf0;
+}
+.migration-progress {
+  margin-top: 16px;
+  padding: 15px;
+  border: 1px solid #e5edf8;
+  border-radius: 11px;
+  background: #fbfdff;
+}
+.migration-progress-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 8px;
+}
+.migration-progress-detail {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 20px;
+  color: #6b7280;
+  font-size: 13px;
+}
+.migration-history {
+  margin-top: 12px;
+}
+.history-toggle {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 12px;
+  border: 0;
+  border-radius: 9px;
+  background: #f7f9fb;
+  color: #526071;
+  font-size: 13px;
+  cursor: pointer;
+}
+.history-toggle:hover {
+  background: #f0f5fb;
+  color: #1677ff;
+}
+.migration-history-list {
+  max-height: 240px;
+  overflow-y: auto;
+}
+.migration-history-item {
+  display: grid;
+  grid-template-columns: 64px minmax(150px, 1fr) minmax(110px, auto) minmax(150px, auto);
+  align-items: center;
+  gap: 10px;
+  padding: 7px 0;
+  border-bottom: 1px dashed #f0f0f0;
+  color: #6b7280;
+  font-size: 13px;
+}
+.updated-at {
+  color: #9ca3af;
+  font-size: 12px;
+}
+.modal-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+}
+.modal-title-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  background: #eaf3ff;
+  color: #1677ff;
+  font-size: 20px;
+}
+.modal-title {
+  color: #192235;
+  font-size: 16px;
+  font-weight: 700;
+}
+.modal-subtitle {
+  margin-top: 1px;
+  color: #8a94a2;
+  font-size: 11px;
+  font-weight: 400;
+}
+.migration-alert {
+  margin-bottom: 12px;
+  border-radius: 9px;
+}
+.migration-form {
+  padding: 2px 2px 0;
+}
 @media (max-width: 640px) {
-  .database-panel-header, .migration-progress-header { align-items: flex-start; flex-direction: column; }
-  .database-actions { width: 100%; }
-  .database-overview { flex-direction: column; gap: 10px; }
-  .overview-divider { width: 100%; height: 1px; margin: 0; }
-  .migration-history-item { grid-template-columns: 64px 1fr; }
+  .database-panel-header,
+  .migration-progress-header {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+  .database-actions {
+    width: 100%;
+  }
+  .database-overview {
+    flex-direction: column;
+    gap: 10px;
+  }
+  .overview-divider {
+    width: 100%;
+    height: 1px;
+    margin: 0;
+  }
+  .migration-history-item {
+    grid-template-columns: 64px 1fr;
+  }
 }
 </style>

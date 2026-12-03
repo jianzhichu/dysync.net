@@ -58,7 +58,11 @@ namespace dy.net.job
 
             foreach (var ck in cookies)
             {
-                await DouyinSyncRequestGate.EnterAsync(ck.Id, context.CancellationToken);
+                if (!await DouyinSyncRequestGate.TryEnterAsync(ck.Id, context.CancellationToken))
+                {
+                    Log.Information("[{UserName}]账号正在执行其他同步任务，本轮跳过，继续检查其他账号", ck.UserName);
+                    continue;
+                }
                 try
                 {
                     //同步关注列表

@@ -103,6 +103,34 @@ namespace dy.net.utils
         public const string NoBrowserMessage =
             "未找到可用的浏览器，无法扫码。Docker 部署请按文档添加浏览器容器并配置 QrBrowserUrl，或改用手动粘贴 Cookie";
 
+        /// <summary>检测扫码浏览器是否可用，不启动浏览器或创建扫码会话。</summary>
+        public static async Task<bool> IsAvailableAsync(CancellationToken cancellationToken)
+        {
+            if (string.Equals(GetSetting("deploy"), "fn", StringComparison.OrdinalIgnoreCase))
+                return false;
+
+            var remoteUrl = GetSetting(RemoteUrlKey);
+            if (string.IsNullOrWhiteSpace(remoteUrl))
+                return !string.IsNullOrEmpty(FindLocalBrowser());
+
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            timeout.CancelAfter(TimeSpan.FromSeconds(3));
+            try
+            {
+                var url = await ResolveRemoteWebSocketUrlAsync(remoteUrl.Trim(), timeout.Token);
+                await using var client = await CdpClient.ConnectAsync(url, timeout.Token);
+                return true;
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
         public static async Task<QrBrowserHandle> AcquireAsync(CancellationToken cancellationToken)
         {
             var remoteUrl = GetSetting(RemoteUrlKey);

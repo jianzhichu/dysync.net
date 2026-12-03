@@ -26,6 +26,8 @@ namespace dy.net.repository
                 .WhereIF(!string.IsNullOrWhiteSpace(dto.cookieId), x => x.CookieId == dto.cookieId);
 
             var totalCount = await where.CountAsync();
+            if (dto.cateType == VideoTypeEnum.dy_custom_collect)
+                where = where.OrderBy(x => x.Id);
             var list = await where.Skip((dto.PageIndex - 1) * dto.PageSize).Take(dto.PageSize).ToListAsync();
             return (list, totalCount);
         }

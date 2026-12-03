@@ -149,7 +149,11 @@ namespace dy.net.job
             // 遍历每个有效的Cookie，执行同步
             foreach (var cookie in cookies)
             {
-                await DouyinSyncRequestGate.EnterAsync(cookie.Id, context.CancellationToken);
+                if (!await DouyinSyncRequestGate.TryEnterAsync(cookie.Id, context.CancellationToken))
+                {
+                    Log.Information("[{UserName}]账号正在执行其他同步任务，本轮跳过，继续检查其他账号", cookie.UserName);
+                    continue;
+                }
                 try
                 {
                     await ProcessSyncUserCookie(cookie, config, context.CancellationToken);

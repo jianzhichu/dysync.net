@@ -1,8 +1,8 @@
 <template>
-  <div class="audio-exports">
+  <div ref="pageElement" class="audio-exports" :style="availableHeight !== undefined ? { height: `${availableHeight}px` } : undefined">
     <div class="audio-query-panel">
       <div class="audio-query-fields">
-        <label>作者：<a-input v-model:value="filters.author" placeholder="请输入作者名称" allow-clear @pressEnter="search" /></label>
+        <label class="audio-author-filter">作者：<AuthorAutocomplete v-model:value="filters.author" source="audio" placeholder="输入作者名称" @pressEnter="search" /></label>
         <label>标题：<a-input v-model:value="filters.title" placeholder="请输入视频标题" allow-clear @pressEnter="search" /></label>
         <label>格式：<a-select v-model:value="filters.format"><a-select-option value="">全部</a-select-option><a-select-option value="m4a">M4A</a-select-option><a-select-option value="mp3">MP3</a-select-option></a-select></label>
         <label>状态：<a-select v-model:value="filters.status"><a-select-option value="">全部</a-select-option><a-select-option v-for="(item, key) in statuses" :key="key" :value="key">{{ item.label }}</a-select-option></a-select></label>
@@ -17,7 +17,7 @@
         </a-button>
       </div>
     </div>
-    <a-table class="audio-record-table" size="small" bordered row-key="id" :columns="columns" :data-source="records" :loading="loading" :pagination="pagination" table-layout="fixed" :scroll="{ x: 780 }" @change="changePage">
+    <a-table class="audio-record-table" size="small" bordered row-key="id" :columns="columns" :data-source="records" :loading="loading" :pagination="pagination" table-layout="fixed" :scroll="{ x: 780, y: '100%' }" @change="changePage">
       <template #bodyCell="{ column, record }">
         <template v-if="column.key === 'audioName'">
           <button type="button" class="audio-name" :title="audioName(record)" @click="showDetails(record)">{{ audioName(record) }}</button>
@@ -77,10 +77,13 @@ import axios, { CancelTokenSource } from 'axios';
 import { message } from 'ant-design-vue';
 import { SearchOutlined, ReloadOutlined, DownloadOutlined, SyncOutlined, PlayCircleOutlined } from '@ant-design/icons-vue';
 import AudioExportModal from '@/components/audio/AudioExportModal.vue';
+import AuthorAutocomplete from '@/components/AuthorAutocomplete.vue';
 import { listAudioExports, downloadAudioExport, fetchAudioExport } from '@/utils/audioExport';
 import type { AudioExportRecord } from '@/utils/audioExport';
 import { useUnbounded } from '@/utils/useTheme';
+import { useAvailablePageHeight } from '@/utils/useAvailablePageHeight';
 useUnbounded();
+const { pageElement, availableHeight } = useAvailablePageHeight();
 const records = ref<AudioExportRecord[]>([]);
 const filters = reactive({ author: '', title: '', status: '', format: '' });
 let appliedFilters = { ...filters };
@@ -285,9 +288,43 @@ html.dark-mode .audio-details :deep(.ant-descriptions-view), html.dark-mode .aud
 :global(html.dark-mode .audio-detail-modal .ant-modal-content), :global(html.dark-mode .audio-detail-modal .ant-modal-header) { background: #1f1f1f; }
 :global(html.dark-mode .audio-detail-modal .ant-modal-title), :global(html.dark-mode .audio-detail-modal .ant-modal-close) { color: #d9d9d9; }
 .audio-exports {
+  display: flex;
+  flex-direction: column;
+  min-height: 360px;
+  box-sizing: border-box;
   padding: 16px 24px;
 }
+.audio-record-table {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0;
+  min-height: 0;
+}
+.audio-record-table :deep(.ant-spin-nested-loading),
+.audio-record-table :deep(.ant-spin-container),
+.audio-record-table :deep(.ant-table),
+.audio-record-table :deep(.ant-table-container) {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0;
+  min-height: 0;
+}
+.audio-record-table :deep(.ant-table-header),
+.audio-record-table :deep(.ant-table-pagination) {
+  flex: 0 0 auto;
+}
+.audio-record-table :deep(.ant-table-body) {
+  flex: 1 1 0;
+  min-height: 0;
+  max-height: none !important;
+  overflow: auto !important;
+}
 .audio-query-panel {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  flex-wrap: wrap;
+  flex: 0 0 auto;
   margin-bottom: 16px;
   padding: 20px;
   border: 1px solid #eef0f4;
@@ -296,8 +333,10 @@ html.dark-mode .audio-details :deep(.ant-descriptions-view), html.dark-mode .aud
   box-shadow: 0 2px 6px #00000008;
 }
 .audio-query-fields {
+  flex: 1 1 660px;
+  min-width: 0;
   display: grid;
-  grid-template-columns: 1.2fr 1.6fr 1fr 1fr;
+  grid-template-columns: minmax(150px, 180px) minmax(180px, 1fr) 120px 140px;
   gap: 16px;
 }
 .audio-query-fields label {
@@ -308,17 +347,17 @@ html.dark-mode .audio-details :deep(.ant-descriptions-view), html.dark-mode .aud
   color: #606b7b;
 }
 .audio-query-fields :deep(.ant-input-affix-wrapper),
-.audio-query-fields :deep(.ant-select) {
+.audio-query-fields :deep(.ant-select),
+.audio-query-fields .author-autocomplete {
   flex: 1;
   min-width: 0;
 }
 .audio-query-actions {
+  flex: 0 0 auto;
   display: flex;
   align-items: center;
   gap: 10px;
-  margin-top: 18px;
-  padding-top: 16px;
-  border-top: 1px solid #eef0f4;
+  margin-left: auto;
 }
 .audio-description {
   margin-right: auto;
@@ -417,7 +456,8 @@ html.dark-mode .audio-record-table :deep(.ant-pagination-total-text) {
 }
 @media (max-width: 1000px) {
   .audio-query-fields {
-    grid-template-columns: 1fr 1fr;
+    flex-basis: 100%;
+    grid-template-columns: minmax(130px, 1fr) minmax(160px, 1.4fr) 110px 120px;
   }
 }
 @media (max-width: 600px) {
@@ -425,7 +465,7 @@ html.dark-mode .audio-record-table :deep(.ant-pagination-total-text) {
     padding: 12px;
   }
   .audio-query-fields {
-    grid-template-columns: 1fr;
+    grid-template-columns: 1fr 1fr;
   }
   .audio-query-actions {
     flex-wrap: wrap;

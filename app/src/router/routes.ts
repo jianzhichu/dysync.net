@@ -236,7 +236,7 @@ const routes: RouteRecordRaw[] = [
   },
   {
     path: '/database-switch',
-    name: '源数据库',
+    name: '数据迁移',
     meta: {
       icon: 'DatabaseOutlined',
       view: 'self',

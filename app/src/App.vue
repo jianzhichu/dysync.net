@@ -1,10 +1,11 @@
 <template>
+  <AntConfigProvider :locale="zhCN">
   <ThemeProvider is-root v-bind="themeConfig" :apply-style="false">
     <stepin-view system-name="抖小云" :class="`${contentClass}`" :user="user" :navMode="navigation" :useTabs="useTabs" :themeList="themeList" v-model:show-setting="showSetting" v-model:theme="theme" @themeSelect="configTheme" logo-src="@/assets/logo.png" v-model:collapsed="open">
       <template #headerActions>
         <HeaderActions @showSetting="showSetting = true" />
       </template>
-      <template #pageFooter>
+      <template #footer>
         <PageFooter />
       </template>
       <template #themeEditorTab>
@@ -16,10 +17,13 @@
     </stepin-view>
   </ThemeProvider>
   <my-personal ref="personalRef" />
+  </AntConfigProvider>
 </template>
 
 <script lang="ts" setup>
 import { reactive, ref, computed, onMounted } from 'vue';
+import { ConfigProvider as AntConfigProvider } from 'ant-design-vue';
+import zhCN from 'ant-design-vue/es/locale/zh_CN';
 import { useRouter } from 'vue-router';
 import { useAccountStore, useMenuStore, useSettingStore, storeToRefs, useApiStore } from '@/store';
 import avatar from '@/assets/avatar.png';
@@ -117,7 +121,7 @@ onMounted(() => {
     color: #722ed1 !important;
     margin-left: 0em !important;
   }
-  .ant-tabs-extra-content {
+  .stepin-tabs-view-head .ant-tabs-extra-content {
     display: none !important;
   }
 }

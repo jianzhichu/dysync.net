@@ -1,41 +1,21 @@
 <script lang="ts" setup>
-import { getBase64 } from '@/utils/file';
 import { FormInstance } from 'ant-design-vue';
-import { reactive, ref, onMounted, UnwrapRef, watch, nextTick } from 'vue';
-import dayjs from 'dayjs';
-import { Dayjs } from 'dayjs';
+import { reactive, ref, computed, onMounted, nextTick } from 'vue';
 import {
-  EditFilled,
-  DeleteFilled,
   SearchOutlined,
   PlusOutlined,
   ExclamationCircleOutlined,
   StopOutlined,
-  ClockCircleOutlined,
   DeleteOutlined,
   QrcodeOutlined,
+  ExpandOutlined,
 } from '@ant-design/icons-vue';
 import { useApiStore } from '@/store';
 import { message } from 'ant-design-vue';
 import QrLoginModal from './QrLoginModal.vue';
 import type { QrLoginResult } from './QrLoginModal.vue';
 
-import { StarOutlined, StarFilled, StarTwoTone } from '@ant-design/icons-vue';
-const columns = ref([]);
-columns.value = [
-  {
-    title: 'Cookie名称',
-    dataIndex: 'userName',
-    width: 180,
-  },
-  { title: 'Cookie状态', dataIndex: 'statusMsg' },
-  { title: '收藏路径', dataIndex: 'savePath' },
-  { title: '喜欢路径', dataIndex: 'favSavePath' },
-  { title: '博主路径', dataIndex: 'upSavePath' },
-  { title: '状态', dataIndex: 'status', width: 180 },
-  { title: '操作', dataIndex: 'edit', width: 290 },
-];
-
+import { StarOutlined } from '@ant-design/icons-vue';
 interface UpSecUserIdItem {
   uper?: string;
   uid?: string;
@@ -50,6 +30,7 @@ type DataItem = {
   favSavePath?: string;
   secUserId?: string;
   status?: number;
+  statusMsg?: string;
   _isNew?: boolean;
   upSecUserIdsJson?: UpSecUserIdItem[];
   upSecUserIds?: string;
@@ -65,47 +46,61 @@ type DataItem = {
 };
 
 const loading = ref(false);
-const datas: UnwrapRef<DataItem[]> = reactive([]);
-const pagination = ref({
-  current: 1,
-  defaultPageSize: 10,
-  total: 0,
-  showTotal: () => `共 ${0} 条`,
-});
+const dataSource = ref<DataItem[]>([]);
 
-interface QuaryParam {
-  pageIndex: number;
-  pageSize: number;
+const NEW_ACCOUNT = '__new__';
+const activeAccountKey = ref('');
+const drafts = new Map<string, DataItem>();
+const accountTabs = computed(() => [
+  ...dataSource.value.map(record => ({ key: record.id!, label: record.userName || '未命名账号' })),
+  ...(activeAccountKey.value === NEW_ACCOUNT || dataSource.value.length === 0 ? [{ key: NEW_ACCOUNT, label: '新增账号' }] : [])
+]);
+const activeAccount = computed(() => dataSource.value.find(record => record.id === activeAccountKey.value));
+
+function rememberDraft() {
+  if (activeAccountKey.value) drafts.set(activeAccountKey.value, JSON.parse(JSON.stringify(form)));
 }
-const quaryData: UnwrapRef<QuaryParam> = reactive({
-  pageIndex: 0,
-  pageSize: 20,
-});
-
-const GetRecords = () => {
+function selectAccount(key: string, remember = true) {
+  if (remember) rememberDraft();
+  if (showDrawer.value) closeDrawer();
+  const record = dataSource.value.find(item => item.id === key);
+  activeAccountKey.value = record?.id || NEW_ACCOUNT;
+  reset();
+  copyObject(form, drafts.get(activeAccountKey.value) || record);
+  form._isNew = activeAccountKey.value === NEW_ACCOUNT;
+  cookieId.value = record?.id || '';
+  void nextTick(() => formModel.value?.clearValidate());
+}
+function addNew() { selectAccount(NEW_ACCOUNT); }
+function cancel() {
+  drafts.delete(activeAccountKey.value);
+  selectAccount(activeAccountKey.value, false);
+}
+async function GetRecords(preferredId?: string, resetActive = false) {
+  if (loading.value) return;
+  if (!resetActive) rememberDraft();
   loading.value = true;
-  quaryData.pageIndex = pagination.value.current;
-  quaryData.pageSize = pagination.value.defaultPageSize;
-  useApiStore()
-    .CookiePageList(quaryData)
-    .then((res) => {
-      loading.value = false;
-      if (res.code === 0) {
-        dataSource.value = res.data.data;
-        pagination.value.current = res.data.pageIndex;
-        pagination.value.defaultPageSize = res.data.pageSize;
-        pagination.value.total = res.data.total;
-        pagination.value.showTotal = () => `共 ${res.data.total} 条`;
-      }
-    });
-};
-
-function addNew() {
-  showModal.value = true;
-  form._isNew = true;
+  try {
+    const records: DataItem[] = [];
+    let pageIndex = 1;
+    while (true) {
+      const res = await useApiStore().CookiePageList({ pageIndex, pageSize: 100 });
+      if (res.code !== 0) throw new Error(res.message || '账号加载失败');
+      const page = res.data.data as DataItem[];
+      records.push(...page);
+      if (!page.length || records.length >= res.data.total) break;
+      pageIndex++;
+    }
+    dataSource.value = records;
+    const key = preferredId || activeAccountKey.value;
+    const nextKey = records.some(record => record.id === key) || key === NEW_ACCOUNT
+      ? key : records[0]?.id || NEW_ACCOUNT;
+    if (resetActive) drafts.delete(nextKey);
+    selectAccount(nextKey, false);
+  } catch (error: any) {
+    message.error(error?.message || '账号加载失败，请稍后重试');
+  } finally { loading.value = false; }
 }
-
-const showModal = ref(false);
 
 const newCookie = (cookie?: DataItem) => {
   if (!cookie) {
@@ -144,12 +139,35 @@ function reset() {
   return newCookie(form);
 }
 
-function cancel() {
-  showModal.value = false;
-  reset();
+const formModel = ref<FormInstance>();
+const setFormModel = (instance: any) => { formModel.value = instance || undefined; };
+const showCookieEditor = ref(false);
+const cookieEditorDraft = ref('');
+let cookieEditorAccountKey = '';
+function openCookieEditor() {
+  cookieEditorAccountKey = activeAccountKey.value;
+  cookieEditorDraft.value = form.cookies || '';
+  showCookieEditor.value = true;
+}
+function applyCookieEditor() {
+  if (cookieEditorAccountKey !== activeAccountKey.value) {
+    message.error('账号已切换，请重新打开 Cookie 编辑框');
+    showCookieEditor.value = false;
+    return;
+  }
+  form.cookies = cookieEditorDraft.value;
+  showCookieEditor.value = false;
 }
 
-const formModel = ref<FormInstance>();
+const qrLoginAvailable = ref(false);
+onMounted(async () => {
+  try {
+    const res = await useApiStore().QrLoginAvailable();
+    qrLoginAvailable.value = res.data?.available === true;
+  } catch {
+    qrLoginAvailable.value = false;
+  }
+});
 
 const showQrLogin = ref(false);
 const qrLoginRecord = ref<DataItem | null>(null);
@@ -166,6 +184,7 @@ const onQrLoginSuccess = (result: QrLoginResult) => {
 };
 
 const startQrLoginForRecord = (record: DataItem) => {
+  if (!qrLoginAvailable.value) return;
   qrLoginRecord.value = record;
   showQrLogin.value = true;
 };
@@ -189,6 +208,9 @@ const confirmFastResetCookie = async () => {
   try {
     const res = await useApiStore().FastResetCookie({ id: record.id, cookie });
     if (res.code === 0) {
+      if (activeAccountKey.value === record.id) form.cookies = cookie;
+      const draft = drafts.get(record.id);
+      if (draft) draft.cookies = cookie;
       message.success(`已更新【${record.userName || '该账号'}】的 Cookie`);
       showCookiePreview.value = false;
       pendingCookieRecord.value = null;
@@ -206,44 +228,24 @@ const confirmFastResetCookie = async () => {
 
 const formLoading = ref(false);
 
-function submit() {
+async function submit() {
+  if (formLoading.value || !formModel.value) return;
   formLoading.value = true;
-
-  formModel.value
-    ?.validateFields()
-    .then((resData: DataItem) => {
-      if (form._isNew) {
-      } else {
-        copyObject(editRecord.value, resData);
-      }
-      useApiStore()
-        .UpdateConfig(resData)
-        .then((res) => {
-          loading.value = false;
-          if (res.code === 0) {
-            showModal.value = false;
-            message.success('保存成功，同步任务将在5-10秒后重新启动...');
-            reset();
-            GetRecords();
-          } else {
-            message.error('保存失败' + res.message);
-          }
-        })
-        .catch((error: any) => {
-          loading.value = false;
-          const errorMessage = error?.message || error?.msg || error?.error || error?.data?.message;
-          message.error(errorMessage ? `保存失败：${errorMessage}` : '保存失败，请检查网络后重试', 8);
-        });
-    })
-    .catch((e) => {
-      console.error(e);
-    })
-    .finally(() => {
-      formLoading.value = false;
-    });
+  try {
+    await formModel.value.validateFields();
+    const payload = JSON.parse(JSON.stringify(form));
+    const response = await useApiStore().UpdateConfig(payload);
+    if (response.code !== 0) throw new Error(response.message || '保存失败');
+    drafts.delete(activeAccountKey.value);
+    const savedId = response.data?.id || (!form._isNew ? form.id : undefined);
+    if (form._isNew) activeAccountKey.value = '';
+    await GetRecords(savedId, true);
+    message.success('保存成功，同步任务将在5-10秒后重新启动...');
+  } catch (error: any) {
+    if (!error?.errorFields) message.error(error?.message || '保存失败，请检查网络后重试', 8);
+  } finally { formLoading.value = false; }
 }
 
-const editRecord = ref<DataItem>();
 
 import { Modal } from 'ant-design-vue';
 
@@ -253,31 +255,23 @@ const deleted = (id: string) => {
     content: '确定要删除这条记录吗？此操作不可撤销。',
     okText: '确认',
     cancelText: '取消',
-    onOk: () => {
-      useApiStore()
-        .deleteCookie(id)
-        .then((res) => {
-          loading.value = false;
-          if (res.code === 0) {
-            showModal.value = false;
-            reset();
-            GetRecords();
-          }
-        });
+    onOk: async () => {
+      loading.value = true;
+      try {
+        const res = await useApiStore().deleteCookie(id);
+        if (res.code !== 0) throw new Error(res.message || '删除失败');
+        drafts.delete(id);
+        loading.value = false;
+        await GetRecords(undefined, true);
+      } catch (error: any) {
+        message.error(error?.message || '删除失败，请稍后重试');
+      } finally { loading.value = false; }
     },
     onCancel: () => {
       console.log('已取消删除');
     },
   });
 };
-
-function edit(record: DataItem) {
-  cookieId.value = record.id;
-  editRecord.value = record;
-  console.log(record);
-  copyObject(form, record);
-  showModal.value = true;
-}
 
 const switchSyncStatus = (record: DataItem) => {
   const statusText = record.status === 1 ? '开启' : '停止';
@@ -299,6 +293,7 @@ const switchSyncStatus = (record: DataItem) => {
         .then((res) => {
           loading.value = false;
           if (res.code === 0) {
+            if (activeAccountKey.value === record.id) form.status = record.status;
             message.success(`${statusText}同步成功`);
             GetRecords();
           } else {
@@ -319,12 +314,17 @@ const switchSyncStatus = (record: DataItem) => {
     },
   });
 };
+function toggleActiveSync() {
+  const record = activeAccount.value;
+  if (!record) return;
+  record.status = record.status === 1 ? 0 : 1;
+  switchSyncStatus(record);
+}
 const StatusDict = {
   0: '同步已停止',
   1: '同步已开启',
 };
 
-const dataSource = ref(datas);
 
 const addRow = () => {
   if (!form.upSecUserIdsJson) {
@@ -337,8 +337,6 @@ const removeRow = (index: number) => {
     form.upSecUserIdsJson.splice(index, 1);
   }
 };
-const rowCount = 10;
-
 onMounted(() => {
   GetRecords();
 });
@@ -352,6 +350,44 @@ const cateType = ref(5);
 const drawerType = ref<DrawerType>('collect');
 const drawerScrollRef = ref<HTMLDivElement | null>(null);
 const drawerDataList = ref<DrawerItem[]>([]);
+let drawerSession = 0;
+let collectRequestId = 0;
+const collectDrafts = new Map<string, DrawerItem>();
+const collectColumns = [
+  { title: '名称', dataIndex: 'name', ellipsis: true },
+  { title: '保存文件夹', key: 'folder', width: 190 },
+  { title: '视频数', dataIndex: 'total', width: 60, align: 'center' as const },
+  { title: '同步', key: 'sync', width: 60, align: 'center' as const },
+  { title: '自动导出音频', key: 'audio', width: 110, align: 'center' as const },
+];
+function rememberCollectPage() {
+  drawerDataList.value.forEach(item => collectDrafts.set(item.id, { ...item }));
+}
+async function loadCollectPage() {
+  const requestId = ++collectRequestId;
+  const session = drawerSession;
+  const page = drawerPagination.current;
+  drawerPagination.loading = true;
+  drawerDataList.value = [];
+  try {
+    const result = await useApiStore().CatePageList({ cookieId: cookieId.value, cateType: 5, pageIndex: page, pageSize: drawerPagination.pageSize });
+    if (session !== drawerSession || requestId !== collectRequestId) return;
+    if (result.code !== 0) throw new Error(result.message || '加载收藏夹失败');
+    drawerPagination.total = Number(result.data.total) || 0;
+    drawerDataList.value = (result.data.data || []).map((item: DrawerItem) =>
+      collectDrafts.get(item.id) || { ...item, autoExportAudio: item.autoExportAudio === true });
+  } catch (error: any) {
+    if (session === drawerSession && requestId === collectRequestId) message.error(error?.message || '加载收藏夹失败');
+  } finally {
+    if (session === drawerSession && requestId === collectRequestId) drawerPagination.loading = false;
+  }
+}
+function changeCollectPage(page: number, pageSize: number) {
+  rememberCollectPage();
+  drawerPagination.current = pageSize === drawerPagination.pageSize ? page : 1;
+  drawerPagination.pageSize = pageSize;
+  void loadCollectPage();
+}
 const drawerPagination = reactive({
   current: 1,
   pageSize: 10,
@@ -391,21 +427,27 @@ const openSeriesDownSetModal = () => {
 };
 
 const openCommonDrawer = () => {
+  drawerSession++;
+  collectRequestId++;
+  collectDrafts.clear();
   drawerDataList.value = [];
+  drawerPagination.loading = false;
   drawerPagination.current = 1;
+  drawerPagination.pageSize = 10;
   drawerPagination.total = 0;
   drawerPagination.hasMore = true;
   showDrawer.value = true;
 
   nextTick()
     .then(() => {
-      loadDrawerData();
-      bindDrawerScrollEvent();
+      if (drawerType.value === 'collect') void loadCollectPage();
+      else { loadDrawerData(); bindDrawerScrollEvent(); }
     })
     .catch(() => {});
 };
 
 const bindDrawerScrollEvent = () => {
+  if (!showDrawer.value || drawerType.value === 'collect') return;
   const scrollContainer = drawerScrollRef.value;
   if (!scrollContainer) {
     setTimeout(() => {
@@ -431,6 +473,7 @@ const debounce = (func: Function, delay = 100) => {
 };
 
 const handleDrawerScroll = debounce(() => {
+  if (!showDrawer.value || drawerType.value === 'collect') return;
   const scrollContainer = drawerScrollRef.value;
   if (!scrollContainer) return;
   if (drawerPagination.loading || !drawerPagination.hasMore) return;
@@ -452,6 +495,7 @@ const loadDrawerData = () => {
   }
 
   drawerPagination.loading = true;
+  const session = drawerSession;
   useApiStore()
     .CatePageList({
       cookieId: cookieId.value,
@@ -460,6 +504,7 @@ const loadDrawerData = () => {
       pageSize: drawerPagination.pageSize,
     })
     .then((res) => {
+      if (session !== drawerSession) return;
       if (res.code === 0) {
         const newData = (res.data.data || []).map((item: DrawerItem) => ({ ...item, autoExportAudio: item.autoExportAudio === true }));
         drawerDataList.value = [...drawerDataList.value, ...newData];
@@ -475,17 +520,17 @@ const loadDrawerData = () => {
       }
     })
     .catch(() => {
-      message.error('网络异常，加载失败');
+      if (session === drawerSession) message.error('网络异常，加载失败');
     })
     .finally(() => {
-      drawerPagination.loading = false;
+      if (session === drawerSession) drawerPagination.loading = false;
     });
 };
 
 const getDrawerTypeName = () => {
   switch (drawerType.value) {
     case 'collect':
-      return '收藏夹';
+      return '自定义收藏夹';
     case 'mix':
       return '合集';
     case 'series':
@@ -503,7 +548,10 @@ const toggleDrawerItemSync = (item: DrawerItem, index: number) => {
 };
 
 const closeDrawer = () => {
+  drawerSession++;
+  collectRequestId++;
   showDrawer.value = false;
+  drawerPagination.loading = false;
   const scrollContainer = drawerScrollRef.value;
   if (scrollContainer) {
     scrollContainer.removeEventListener('scroll', handleDrawerScroll);
@@ -511,31 +559,57 @@ const closeDrawer = () => {
 };
 
 const saveDrawerData = () => {
-  if (drawerDataList.value.length === 0) {
+  if (drawerPagination.loading) return;
+  if (drawerType.value === 'collect') rememberCollectPage();
+  const data = drawerType.value === 'collect' ? [...collectDrafts.values()] : drawerDataList.value;
+  if (data.length === 0) {
     message.info('暂无需要保存的配置数据');
     return;
   }
   drawerPagination.loading = true;
+  const session = drawerSession;
   useApiStore()
-    .BatchSaveCate(drawerDataList.value)
+    .BatchSaveCate(data)
     .then((res) => {
+      if (session !== drawerSession) return;
       if (res.code === 0) {
-        showDrawer.value = false;
+        closeDrawer();
         message.success('保存成功');
       } else {
         message.error(res.message);
       }
     })
-    .finally(() => {
-      drawerPagination.loading = false;
-    });
+    .catch((error: any) => { if (session === drawerSession) message.error(error?.message || '保存失败，请重试'); })
+    .finally(() => { if (session === drawerSession) drawerPagination.loading = false; });
 };
 
 </script>
 
 <template>
-  <a-modal :title="form._isNew ? '新增' : '编辑'" v-model:visible="showModal" @ok="submit" @cancel="cancel" width="100%" wrap-class-name="full-modal">
-    <a-form ref="formModel" :model="form" :labelCol="{ span: 3 }" :wrapperCol="{ span: 20 }">
+  <div class="account-tabs-page" v-bind="$attrs">
+    <a-spin :spinning="loading">
+      <a-tabs :active-key="activeAccountKey" class="account-tabs" @change="(key) => selectAccount(String(key))" :destroy-inactive-tab-pane="true">
+        <template #rightExtra>
+          <div class="account-heading-actions">
+            <a-button :loading="loading" :disabled="formLoading || resetCookieLoading || showCookieEditor" @click="() => GetRecords()"><SearchOutlined />刷新</a-button>
+            <a-button type="primary" :disabled="loading || formLoading || resetCookieLoading || showCookieEditor" @click="addNew"><PlusOutlined />新增账号</a-button>
+          </div>
+        </template>
+        <a-tab-pane v-for="tab in accountTabs" :key="tab.key" :tab="tab.label" :disabled="loading || formLoading || resetCookieLoading || showQrLogin || showCookiePreview || showCookieEditor">
+          <section v-if="activeAccountKey === tab.key" class="account-config-panel">
+            <div class="account-panel-heading">
+              <div class="account-status">
+                <a-tag :color="form._isNew ? 'default' : activeAccount?.statusMsg === '正常' ? 'success' : 'warning'">{{ form._isNew ? '待授权' : activeAccount?.statusMsg || '待校验' }}</a-tag>
+                <span v-if="!form._isNew">{{ StatusDict[activeAccount?.status || 0] }}</span>
+                <span v-else>填写 Cookie 和保存路径后保存</span>
+              </div>
+              <div v-if="activeAccount" class="account-panel-actions">
+                <a-button v-if="qrLoginAvailable" :disabled="loading || formLoading || resetCookieLoading" @click="startQrLoginForRecord(activeAccount)"><QrcodeOutlined />扫码更新</a-button>
+                <a-button :disabled="loading || formLoading || resetCookieLoading" @click="toggleActiveSync"><StopOutlined />{{ activeAccount.status === 1 ? '停止' : '开启' }}</a-button>
+                <a-button danger :disabled="loading || formLoading || resetCookieLoading" @click="deleted(activeAccount.id || '')"><DeleteOutlined />删除账号</a-button>
+              </div>
+            </div>
+    <a-form :ref="setFormModel" class="account-config-form" :model="form" :label-col="{ xs: { span: 24 }, sm: { span: 5 }, lg: { span: 3 } }" :wrapper-col="{ xs: { span: 24 }, sm: { span: 19 }, lg: { span: 21 } }">
       <a-form-item label="Cookie名称" required name="userName">
         <a-input v-model:value="form.userName" />
       </a-form-item>
@@ -543,7 +617,10 @@ const saveDrawerData = () => {
         <a-input v-model:value="form.id" />
       </a-form-item>
       <a-form-item label="Cookie值" name="cookies">
-        <a-textarea v-model:value="form.cookies" :rows="rowCount" />
+        <div class="cookie-input-wrapper">
+          <a-input v-model:value="form.cookies" class="cookie-inline-input" placeholder="请输入 Cookie" />
+          <a-button type="text" size="small" class="cookie-expand-btn" @click="openCookieEditor" title="展开编辑 Cookie" aria-label="展开编辑 Cookie"><ExpandOutlined /></a-button>
+        </div>
       </a-form-item>
 
       <a-form-item label="我的secUserId" name="secUserId">
@@ -575,7 +652,7 @@ const saveDrawerData = () => {
             <a-switch v-model:checked="form.useCollectFolder" :checked-value="true" :un-checked-value="false" size="default" />
             <a-form-item-rest v-if="form.useCollectFolder">
               <a-input v-model:value="form.savePath" :disabled="form.useCollectFolder&&form.downCollect" placeholder="" class="form-item-div-input" />
-              <a-button @click="openCollectFolderSetModal" shape="circle" type="dashed" style="margin-left:5px;" v-if="form.useCollectFolder">
+              <a-button @click="openCollectFolderSetModal" shape="circle" type="dashed" style="margin-left:5px;" v-if="form.useCollectFolder" :disabled="form._isNew || formLoading" title="配置收藏夹（需先保存账号）">
                 <star-outlined />
               </a-button>
             </a-form-item-rest>
@@ -626,12 +703,12 @@ const saveDrawerData = () => {
               <a-form-item name="mixPath" noStyle>
                 <a-input v-model:value="form.mixPath" class="form-item-div-input" placeholder='默认使用收藏夹路径' />
               </a-form-item>
-              <a-button @click="openMixDownSetModal" shape="circle" type="dashed" style="margin-left:5px;">
+              <a-button @click="openMixDownSetModal" shape="circle" type="dashed" style="margin-left:5px;" :disabled="form._isNew || formLoading" title="配置合集（需先保存账号）">
                 <gift-outlined />
               </a-button>
             </a-form-item-rest>
           </div>
-          <a-alert message="开启后自动下载收藏的合集视频（还需要开启合集同步开关，不填目录径默认存储到收藏目录，设置后记得docker里面加映射，注意：付费视频下载后无法播放）" :type="form.downMix?'error':'info'" size="small" style="flex: 1; margin-bottom: 0;" />
+          <a-alert message="需在合集配置中开启同步；路径留空沿用收藏目录，自定义路径需映射。付费视频无法播放。" :type="form.downMix?'error':'info'" size="small" style="flex: 1; margin-bottom: 0;" />
         </div>
       </a-form-item>
 
@@ -643,12 +720,12 @@ const saveDrawerData = () => {
               <a-form-item name="seriesPath" noStyle>
                 <a-input v-model:value="form.seriesPath" placeholder='默认使用收藏夹路径' class="form-item-div-input" />
               </a-form-item>
-              <a-button @click="openSeriesDownSetModal" shape="circle" type="dashed" style="margin-left:5px;">
+              <a-button @click="openSeriesDownSetModal" shape="circle" type="dashed" style="margin-left:5px;" :disabled="form._isNew || formLoading" title="配置短剧（需先保存账号）">
                 <fire-outlined />
               </a-button>
             </a-form-item-rest>
           </div>
-          <a-alert message="开启后自动下载收藏的短剧视频（还需要开启短剧同步开关，不填目录径默认存储到收藏目录，设置后记得docker里面加映射，注意：付费视频下载后无法播放）" :type="form.downSeries?'error':'info'" size="small" style="flex: 1; margin-bottom: 0;" />
+          <a-alert message="需在短剧配置中开启同步；路径留空沿用收藏目录，自定义路径需映射。付费视频无法播放。" :type="form.downSeries?'error':'info'" size="small" style="flex: 1; margin-bottom: 0;" />
         </div>
       </a-form-item>
 
@@ -659,9 +736,21 @@ const saveDrawerData = () => {
         </div>
       </a-form-item>
     </a-form>
-  </a-modal>
+            <div class="account-form-actions">
+              <a-button :disabled="loading || formLoading || resetCookieLoading" @click="cancel">重置修改</a-button>
+              <a-button type="primary" :loading="formLoading" :disabled="loading || resetCookieLoading" @click="submit">保存配置</a-button>
+            </div>
+          </section>
+        </a-tab-pane>
+      </a-tabs>
+    </a-spin>
+  </div>
 
-  <QrLoginModal v-model:visible="showQrLogin" @success="onQrLoginSuccess" />
+  <QrLoginModal v-if="qrLoginAvailable" v-model:visible="showQrLogin" @success="onQrLoginSuccess" />
+
+  <a-modal v-model:visible="showCookieEditor" title="编辑 Cookie" width="100%" wrap-class-name="cookie-editor-fullscreen" ok-text="确定" cancel-text="取消" @ok="applyCookieEditor" :after-close="() => { cookieEditorDraft = ''; }">
+    <a-textarea v-model:value="cookieEditorDraft" class="cookie-expanded-editor" placeholder="在这里粘贴或编辑完整 Cookie" :spellcheck="false" />
+  </a-modal>
 
   <a-modal v-model:visible="showCookiePreview" title="确认更新 Cookie" ok-text="确认更新" cancel-text="取消" :confirm-loading="resetCookieLoading" :closable="!resetCookieLoading" :mask-closable="!resetCookieLoading" @ok="confirmFastResetCookie" @cancel="clearCookiePreview">
     <p>将用扫码获取的 Cookie 覆盖账号「{{ pendingCookieRecord?.userName || '未命名' }}」当前 Cookie。</p>
@@ -669,7 +758,7 @@ const saveDrawerData = () => {
     <a-textarea class="cookie-preview" :value="pendingQrResult?.cookie || ''" :rows="8" readonly />
   </a-modal>
 
-  <a-drawer :title="getDrawerTypeName()+'配置'" v-model:visible="showDrawer" placement="right" width="800px" :z-index="10010" :mask-z-index="10009" @close="closeDrawer" class="common-drawer">
+  <a-drawer :title="getDrawerTypeName()+'配置'" v-model:visible="showDrawer" placement="right" :width="drawerType === 'collect' ? 'min(100vw, 666px)' : '800px'" :z-index="10010" :mask-z-index="10009" @close="closeDrawer" class="common-drawer" :class="{ 'collect-list-drawer': drawerType === 'collect' }">
     <template #extra>
       <a-button type="primary" :loading="drawerPagination.loading" @click="saveDrawerData" class="drawer-save-btn">
         <template #icon>
@@ -679,14 +768,27 @@ const saveDrawerData = () => {
       </a-button>
     </template>
 
-    <div ref="drawerScrollRef" class="drawer-scroll-container">
+    <template v-if="drawerType === 'collect'" #footer>
+      <div class="collect-folder-pagination">
+        <a-pagination :current="drawerPagination.current" :page-size="drawerPagination.pageSize" :total="drawerPagination.total" :disabled="drawerPagination.loading" :page-size-options="['10', '20', '50', '100']" show-size-changer :show-total="(total) => `共 ${total} 条`" @change="changeCollectPage" />
+      </div>
+    </template>
+    <a-table v-if="drawerType === 'collect'" class="collect-folder-table" size="small" bordered row-key="id" :columns="collectColumns" :data-source="drawerDataList" :pagination="false" :loading="drawerPagination.loading" table-layout="fixed" :scroll="{ x: 600 }">
+      <template #bodyCell="{ column, record }">
+        <a-input v-if="column.key === 'folder'" v-model:value="record.saveFolder" class="collect-folder-input" placeholder="默认用名称作文件夹" />
+        <a-switch v-else-if="column.key === 'sync'" v-model:checked="record.sync" size="small" />
+        <a-checkbox v-else-if="column.key === 'audio'" v-model:checked="record.autoExportAudio" aria-label="自动导出音频" />
+      </template>
+      <template #emptyText>暂无收藏夹</template>
+    </a-table>
+    <div v-else ref="drawerScrollRef" class="drawer-scroll-container">
       <div v-if="drawerPagination.loading && drawerDataList.length === 0" class="drawer-loading">
         <Spin size="large" />
       </div>
 
       <a-card v-else :bordered="false" class="drawer-card-container grid-container">
         <a-card-grid v-for="(item, index) in drawerDataList" :key="item.id" class="drawer-card-grid">
-          <div class="grid-cover vertical-cover" v-if="drawerType!='collect'">
+          <div class="grid-cover vertical-cover">
             <a-image :preview="false" :src="item.coverUrl" fit="cover" />
           </div>
 
@@ -708,11 +810,6 @@ const saveDrawerData = () => {
             <label class="drawer-label">同步：</label>
             <a-switch :checked="item.sync" @change="() => toggleDrawerItemSync(item, index)" size="small" />
           </div>
-          <div v-if="drawerType === 'collect'" class="grid-item horizontal-item">
-            <a-tooltip title="开启收藏夹同步后，下载完成自动导出 M4A 音频，保留原视频">
-              <a-checkbox v-model:checked="item.autoExportAudio" class="auto-export-audio-checkbox">自动导出音频</a-checkbox>
-            </a-tooltip>
-          </div>
         </a-card-grid>
       </a-card>
 
@@ -726,65 +823,52 @@ const saveDrawerData = () => {
     </div>
   </a-drawer>
 
-  <a-table v-bind="$attrs" :columns="columns" :dataSource="dataSource" :pagination="false">
-    <template #title>
-      <div class="flex justify-end pr-4">
-        <a-button type="primary" @click="GetRecords()" :loading="formLoading" class="mr-2">
-          <template #icon>
-            <SearchOutlined />
-          </template>
-          查询
-        </a-button>
 
-        <a-button type="primary" @click="addNew" :loading="formLoading">
-          <template #icon>
-            <PlusOutlined />
-          </template>
-          新增
-        </a-button>
-      </div>
-    </template>
-    <template #bodyCell="{ column, text, record }">
-      <template v-if="column.dataIndex === 'status'">
-        <div style="display: flex; align-items: center; gap: 8px;">
-          <a-switch v-model:checked="record.status" :checked-value="1" :un-checked-value="0" size="small" :disabled="loading" @change="() => switchSyncStatus(record)" />
-          <span :style="{
-    fontSize: '12px',
-    color: record.status === 1 ? '#52c41a' : '#ff4d4f'
-  }">
-            {{ StatusDict[record.status] }}
-          </span>
-        </div>
-      </template>
-      <template v-else-if="column.dataIndex === 'edit'">
-        <a-button :disabled="showModal || loading || resetCookieLoading" type="link" @click="startQrLoginForRecord(record)">
-          <template #icon>
-            <QrcodeOutlined />
-          </template>
-          扫码更新
-        </a-button>
-        <a-button :disabled="showModal || loading" type="link" @click="edit(record)">
-          <template #icon>
-            <EditFilled />
-          </template>
-          编辑
-        </a-button>
-
-        <a-button :disabled="loading" type="link" @click="deleted(record.id)" danger>
-          <template #icon>
-            <DeleteOutlined />
-          </template>
-          删除
-        </a-button>
-      </template>
-      <div v-else class="text-subtext">
-        {{ text }}
-      </div>
-    </template>
-  </a-table>
 </template>
 
 <style scoped lang="less">
+.collect-folder-table { padding: 0; }
+.collect-folder-table :deep(.ant-table-thead > tr > th),
+.collect-folder-table :deep(.ant-table-tbody > tr:not(.ant-table-measure-row) > td) { padding: 6px 10px; }
+.collect-folder-table :deep(.ant-table-measure-row > td) { height: 0 !important; padding: 0 !important; border: 0 !important; line-height: 0 !important; }
+.collect-folder-table :deep(.collect-folder-input) { width: 100%; height: 34px; padding: 5px 10px; border-radius: 6px; }
+.collect-folder-pagination { display: flex; justify-content: flex-end; padding: 4px 0; }
+.account-tabs-page { padding: 4px 0 16px; }
+.account-panel-heading {
+  display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap;
+}
+.account-heading-actions, .account-panel-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.account-heading-actions { flex-wrap: nowrap; padding: 0 21px 0 16px; }
+.account-panel-actions { justify-content: flex-end; margin-left: auto; }
+.account-heading-actions :deep(.ant-btn),
+.account-panel-actions :deep(.ant-btn) { width: 112px; flex: 0 0 112px; height: 32px; padding: 0 12px; }
+.account-tabs :deep(.ant-tabs-nav) { margin-bottom: 0; }
+.account-tabs :deep(.ant-tabs-tab) { padding: 12px 18px; }
+.account-tabs :deep(.ant-tabs-tab-active .ant-tabs-tab-btn) { color: #7c3aed; }
+.account-tabs :deep(.ant-tabs-ink-bar) { background: #7c3aed; }
+.account-config-panel { padding: 12px 20px 20px; border: 1px solid #e8edf3; border-radius: 0 12px 12px; background: #fff; }
+.account-panel-heading { padding-bottom: 8px; margin-bottom: 12px; border-bottom: 1px solid #edf0f5; }
+.account-status { display: flex; align-items: center; gap: 8px; color: #929baa; font-size: 12px; }
+.account-config-form :deep(.ant-form-item) { margin-bottom: 8px; }
+.account-config-form :deep(.ant-form-item-control-input-content > div) { flex-wrap: wrap; }
+.account-config-form :deep(.ant-alert) { min-width: 220px; padding: 5px 12px; line-height: 1.5; text-align: left; justify-content: flex-start; }
+.account-config-form :deep(.ant-alert-message),
+.account-config-form :deep(.ant-alert-description) { text-align: left; }
+.cookie-input-wrapper { position: relative; width: 100%; }
+.cookie-inline-input { padding-right: 36px; }
+.cookie-expand-btn { position: absolute; right: 4px; bottom: 3px; width: 26px; padding: 0; color: #7c3aed; }
+.cookie-expanded-editor { font-family: Consolas, 'Cascadia Code', monospace; overflow-wrap: anywhere; }
+.account-config-form .form-item-div { flex: 0 0 auto; width: 330px; max-width: 100%; padding: 3px 8px; }
+.account-form-actions { display: flex; justify-content: flex-end; gap: 10px; padding-top: 18px; border-top: 1px solid #edf0f5; }
+.account-heading-actions :deep(.ant-btn-primary), .account-form-actions :deep(.ant-btn-primary) { background: #7c3aed; border-color: #7c3aed; }
+:global(html.dark-mode) .account-config-panel { background: #1b1b31; border-color: #34364c; }
+:global(html.dark-mode) .account-panel-heading,
+:global(html.dark-mode) .account-form-actions { border-color: #34364c; }
+@media (max-width: 760px) {
+  .account-config-panel { padding: 14px; }
+  .account-panel-actions { width: 100%; }
+  .account-config-form .form-item-div { width: 100%; }
+}
 .ant-form-item {
   margin-bottom: 10px;
 }
@@ -1893,5 +1977,63 @@ html.dark-mode .common-drawer .save-path-input {
 
 html.dark-mode .common-drawer .save-path-input::placeholder {
   color: #77798c !important;
+}
+
+.cookie-editor-fullscreen {
+  overflow: hidden;
+
+  .ant-modal {
+    top: 0;
+    width: 100% !important;
+    max-width: 100%;
+    margin: 0;
+    padding: 0;
+  }
+  .ant-modal-content {
+    display: flex;
+    flex-direction: column;
+    height: 100vh;
+    height: 100dvh;
+    border-radius: 0 !important;
+    overflow: hidden;
+  }
+  .ant-modal-header, .ant-modal-footer { flex: 0 0 auto; }
+  .ant-modal-header { padding: 18px 24px; }
+  .ant-modal-footer { padding: 14px 24px; }
+  .ant-modal-body {
+    display: flex;
+    flex: 1 1 0;
+    min-height: 0;
+    padding: 20px 24px !important;
+    overflow: hidden;
+  }
+  .ant-input-textarea { display: flex; flex: 1; min-height: 0; }
+  textarea.cookie-expanded-editor {
+    flex: 1;
+    height: 100% !important;
+    max-height: none;
+    min-height: 0;
+    padding: 16px 18px;
+    border-radius: 10px;
+    font-size: 14px;
+    line-height: 1.8;
+    resize: none;
+    overflow: auto;
+    scrollbar-width: thin;
+    scrollbar-color: rgba(124, 58, 237, 0.4) transparent;
+    scrollbar-gutter: stable;
+    &::-webkit-scrollbar { width: 8px; height: 8px; }
+    &::-webkit-scrollbar-track { background: transparent; }
+    &::-webkit-scrollbar-thumb { border: 2px solid transparent; border-radius: 8px; background: rgba(124, 58, 237, 0.4); background-clip: padding-box; }
+    &::-webkit-scrollbar-thumb:hover { background-color: #7c3aed; }
+    &::-webkit-scrollbar-button { display: none; width: 0; height: 0; }
+    &::-webkit-scrollbar-corner { background: transparent; }
+    &:focus { border-color: #7c3aed; box-shadow: 0 0 0 2px rgba(124, 58, 237, 0.1); }
+  }
+  .ant-modal-footer .ant-btn-primary { background: #7c3aed; border-color: #7c3aed; }
+}
+@media (max-width: 600px) {
+  .cookie-editor-fullscreen .ant-modal-body { padding: 12px !important; }
+  .cookie-editor-fullscreen .ant-modal-header, .cookie-editor-fullscreen .ant-modal-footer { padding: 14px 16px; }
 }
 </style>

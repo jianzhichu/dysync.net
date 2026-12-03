@@ -3,16 +3,16 @@ using System.Collections.Concurrent;
 namespace dy.net.job
 {
     /// <summary>
-    /// Serializes scheduled sync jobs that share the same Douyin account.
+    /// Serializes jobs for the same account without blocking later accounts in a scheduled run.
     /// </summary>
     internal static class DouyinSyncRequestGate
     {
         private static readonly ConcurrentDictionary<string, SemaphoreSlim> Gates = new();
 
-        public static Task EnterAsync(string cookieId, CancellationToken cancellationToken)
+        public static Task<bool> TryEnterAsync(string cookieId, CancellationToken cancellationToken)
         {
             var key = string.IsNullOrWhiteSpace(cookieId) ? "__default__" : cookieId;
-            return Gates.GetOrAdd(key, _ => new SemaphoreSlim(1, 1)).WaitAsync(cancellationToken);
+            return Gates.GetOrAdd(key, _ => new SemaphoreSlim(1, 1)).WaitAsync(0, cancellationToken);
         }
 
         public static void Exit(string cookieId)

@@ -24,32 +24,10 @@
 
     <login-box class="login-panel" @success="onLoginSuccess" @failure="onLoginFail" />
 
-    <a-modal
-      v-model:visible="databaseGuideVisible"
-      title="选择数据持久化类型"
-      ok-text="确认并继续"
-      :confirm-loading="databaseSelecting"
-      :closable="false"
-      :mask-closable="false"
-      :keyboard="false"
-      :cancel-button-props="{ style: { display: 'none' } }"
-      @ok="confirmDatabaseSelection"
-    >
-      <a-alert
-        type="info"
-        show-icon
-        message="这是首次登录数据库引导。SQLite 适合直接使用；数据量较大或多人访问时可选择 MySQL/PostgreSQL。"
-        style="margin-bottom: 18px"
-      />
+    <a-modal v-model:visible="databaseGuideVisible" title="选择数据持久化类型" ok-text="确认并继续" :confirm-loading="databaseSelecting" :closable="false" :mask-closable="false" :keyboard="false" :cancel-button-props="{ style: { display: 'none' } }" @ok="confirmDatabaseSelection">
+      <a-alert type="info" show-icon message="这是首次登录数据库引导。SQLite 适合直接使用；数据量较大或多人访问时可选择 MySQL/PostgreSQL。" style="margin-bottom: 18px" />
       <a-form layout="vertical">
-        <DatabaseConfigFields
-          v-model:database-type="databaseSelection.databaseType"
-          v-model:host="databaseSelection.host"
-          v-model:port="databaseSelection.port"
-          v-model:user-name="databaseSelection.userName"
-          v-model:password="databaseSelection.password"
-          v-model:database-name="databaseSelection.databaseName"
-        />
+        <DatabaseConfigFields v-model:database-type="databaseSelection.databaseType" v-model:host="databaseSelection.host" v-model:port="databaseSelection.port" v-model:user-name="databaseSelection.userName" v-model:password="databaseSelection.password" v-model:database-name="databaseSelection.databaseName" />
       </a-form>
     </a-modal>
 
@@ -87,7 +65,6 @@ onMounted(() => {
         router.push('/init');
       }
     });
-
 });
 
 async function onLoginSuccess() {
@@ -110,7 +87,10 @@ async function onLoginSuccess() {
 
 async function confirmDatabaseSelection() {
   const useSqlite = databaseSelection.databaseType === 'Sqlite';
-  if (!useSqlite && (!databaseSelection.host.trim() || !databaseSelection.userName.trim() || !databaseSelection.password)) {
+  if (
+    !useSqlite &&
+    (!databaseSelection.host.trim() || !databaseSelection.userName.trim() || !databaseSelection.password)
+  ) {
     message.warning('请完整填写 Host、端口、账号和密码');
     return;
   }
@@ -139,7 +119,7 @@ async function confirmDatabaseSelection() {
       message.success('已选择 SQLite，后续登录不再提示');
       router.push(postLoginPath);
     } else {
-      message.success('数据库迁移任务已提交，可在“数据库切换”页面刷新查看进度', 5);
+      message.success('数据库迁移任务已提交，可在“数据迁移”页面刷新查看进度', 5);
       router.push(postLoginPath);
     }
   } catch (error: any) {

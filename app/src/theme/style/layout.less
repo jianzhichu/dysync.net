@@ -30,3 +30,68 @@
     }
   }
 }
+
+// Keep the shared footer outside the page's scroll area in every navigation mode.
+#stepin-app .stepin-view {
+  height: 100vh;
+  height: 100dvh;
+
+  .stepin-layout-content {
+    min-height: 0;
+    min-width: 0;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+  }
+
+  .stepin-layout-content > .stepin-view-main {
+    flex: 1 1 0;
+    min-height: 0;
+    min-width: 0;
+    overflow-y: auto;
+    overflow-x: hidden;
+    display: flex;
+    flex-direction: column;
+    box-sizing: border-box;
+  }
+
+  .stepin-layout-content > .stepin-view-footer {
+    flex: 0 0 auto;
+    padding: 0 16px;
+
+    .page-footer { padding: 8px 0; }
+    .copyright { flex-wrap: wrap; gap: 4px 10px; }
+  }
+
+  .stepin-tabs-view {
+    height: auto;
+    min-height: 0;
+    flex: 1 0 auto;
+    display: flex;
+    flex-direction: column;
+  }
+
+  .stepin-tabs-view-content {
+    min-height: 0;
+    flex: 1 0 auto;
+  }
+
+  .stepin-tabs-view-content-footer.empty { display: none; }
+
+  // A locked tab bar uses flex sizing so its real height, and the footer's
+  // height, are both subtracted without viewport-height calculations.
+  .stepin-tabs-view.affix {
+    height: auto;
+    flex: 1 1 0;
+    min-height: 0;
+
+    .stepin-tabs-view-affix-head { display: none; }
+    .stepin-tabs-view-head.fixed { position: static; flex: 0 0 auto; }
+    .stepin-tabs-view-content {
+      flex: 1 1 0;
+      min-height: 0;
+      max-height: none;
+      overflow-y: auto;
+    }
+  }
+}

@@ -52,6 +52,14 @@ namespace dy.net.service
             _configurationService.Save(current);
         }
 
+        /// <summary>Preserves the current source connection before Compose database overrides are removed.</summary>
+        public void PrepareMigration()
+        {
+            if (!_configurationService.HasDockerDatabaseOverride)
+                throw new InvalidOperationException("当前数据库已由页面管理，可以直接迁移");
+            _configurationService.Save(_configurationService.GetActiveSettings());
+        }
+
         public async Task<DatabaseMigrationResult> MigrateAsync(
             DatabaseMigrationRequest request,
             CancellationToken cancellationToken = default,
@@ -59,7 +67,7 @@ namespace dy.net.service
         {
             if (_configurationService.HasDockerDatabaseOverride)
             {
-                throw new InvalidOperationException("当前数据库由 Docker Compose 环境变量指定，不能通过运行时迁移覆盖");
+                throw new InvalidOperationException("请先准备迁移以保存旧库连接，再移除 Compose 数据库变量并重建容器，然后迁移");
             }
 
             if (!await MigrationLock.WaitAsync(0, cancellationToken))

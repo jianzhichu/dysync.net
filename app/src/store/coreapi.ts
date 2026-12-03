@@ -257,6 +257,10 @@ export const useApiStore = defineStore('coreapi', () => {
     return http.request<any, Response<any>>('/api/config/database/migrate', 'post_json', param);
   }
 
+  async function PrepareDatabaseMigration() {
+    return http.request<any, Response<any>>('/api/config/database/prepare-migration', 'post_json', {});
+  }
+
   async function GetDatabaseMigrationStatus() {
     return http.request<any, Response<any>>('/api/config/database/migration/status', 'get');
   }
@@ -268,6 +272,10 @@ export const useApiStore = defineStore('coreapi', () => {
 
   // 扫码登录。轮询类请求不显示顶部进度条。
   const QR_SILENT = { silent: true } as any;
+
+  async function QrLoginAvailable() {
+    return http.request<any, Response<{ available: boolean }>>('/api/config/qr/available', 'get', {}, QR_SILENT);
+  }
 
   async function QrLoginStart() {
     return http.request<any, Response<any>>('/api/config/qr/start', 'post_json', {});
@@ -765,6 +773,7 @@ export const useApiStore = defineStore('coreapi', () => {
     // apiUploadAudio,
     AppisInit,
     GetDatabaseStatus,
+    PrepareDatabaseMigration,
     MigrateDatabase,
     GetDatabaseMigrationStatus,
     SelectSqliteDatabase,
@@ -780,6 +789,7 @@ export const useApiStore = defineStore('coreapi', () => {
     DelFollow,
     AddFollow,
     CheckTag,
+    QrLoginAvailable,
     QrLoginStart,
     QrLoginStatus,
     QrLoginScreenshot,

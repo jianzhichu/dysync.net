@@ -14,7 +14,7 @@
           </a-form-item>
 
           <a-form-item label="博主" ref="author" name="author" class="query-field">
-            <a-input v-model:value="quaryData.author" class="query-control query-input" placeholder="请输入博主名称" />
+            <AuthorAutocomplete v-model:value="quaryData.author" :account-id="quaryData.cookieId" class="query-control query-input" placeholder="输入博主名称" @pressEnter="handleSearch" />
           </a-form-item>
 
           <a-form-item label="标题" ref="title" name="title" class="query-field">
@@ -204,6 +204,7 @@
 
 <script lang="ts" setup>
 import AudioExportModal from '@/components/audio/AudioExportModal.vue';
+import AuthorAutocomplete from '@/components/AuthorAutocomplete.vue';
 import { reactive, ref, onMounted, nextTick, watch, computed } from 'vue';
 import { useApiStore } from '@/store';
 import type { UnwrapRef } from 'vue';
@@ -224,7 +225,6 @@ import {
 } from '@ant-design/icons-vue';
 
 const audioExportVisible = ref(false);
-
 
 const audioExportVideo = ref<DataItem>();
 function openAudioExport(record: DataItem) {
@@ -317,7 +317,7 @@ const rowSelection = computed<CustomTableRowSelection<DataItem>>(() => ({
 
 const columns = ref([
   {
-    title: 'CK名称',
+    title: '授权名称',
     key: 'dyUser',
     dataIndex: 'dyUser',
     align: 'center',

@@ -221,7 +221,7 @@
           <a-option value="closeSync">未开启同步</a-option>
         </a-select> -->
         <div class="search-wrapper">
-          <a-input v-model:value="quaryData.followUserName" placeholder="搜索博主名称或抖音号" allow-clear @pressEnter="handleSearch" @search="handleSearch" class="follow-search-input" />
+          <AuthorAutocomplete v-model:value="quaryData.followUserName" source="follows" :account-id="activeFollowTabKey" placeholder="搜索博主名称或抖音号" @pressEnter="handleSearch" class="follow-search-input" />
         </div>
         <div class="follow-actions">
 
@@ -441,6 +441,7 @@
 import { ref, computed, onMounted, onUnmounted, UnwrapRef, reactive, nextTick, watch } from 'vue';
 import { message, Spin, Empty, Tooltip, Modal, Form, FormInstance } from 'ant-design-vue';
 import { useApiStore } from '@/store';
+import AuthorAutocomplete from '@/components/AuthorAutocomplete.vue';
 import { useRouter } from 'vue-router';
 import {
   CloseOutlined,

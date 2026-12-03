@@ -701,7 +701,7 @@ const handleDeleteItem = (item: Author) => {
   color: #e91e63;
 }
 .stats-dashboard {
-  min-height: 100vh;
+  min-height: 0;
   background-color: #ffffff;
   color: #333333;
   font-family: 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;

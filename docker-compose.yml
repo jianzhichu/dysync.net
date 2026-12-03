@@ -8,10 +8,14 @@ services:
     ports:
       - "10101:10101"
     environment:
-      # 扫码登录用的 Chromium 调试地址；浏览器服务与本服务共享网络命名空间。
-      - QrBrowserUrl=http://127.0.0.1:9222
+      # 通过 Compose 内网连接扫码浏览器，应用更新后仍可重新连接。
+      # - QrBrowserUrl=http://dysync-chrome:9222
       - COMPlus_GCServer=0
       - COMPlus_GCConserveMemory=1
+      # 一键更新：将这里和下方 WATCHTOWER_HTTP_API_TOKEN 改为相同的随机字符串。
+      # 建议至少 32 位字母和数字，无需创建 .env 文件。
+      - DYSYNC_UPDATER_URL=http://dysync-updater:8080
+      - DYSYNC_UPDATER_TOKEN=ChangeMeToYourOwnRandomToken32Chars
       # 按实际数据库设置修改以下连接信息。
       - DB_TYPE=MySql
       - DB_HOST=192.168.2.11
@@ -32,7 +36,10 @@ services:
       - /vol2/1000/media/dysync/dy2/collect:/app/collect2
       - /vol2/1000/media/dysync/dy2/fav:/app/favorite2
       - /vol2/1000/media/dysync/dy2/up:/app/uper2
-    network_mode: bridge
+    labels:
+      # 允许更新主程序，只由 scope=dysync 的更新服务管理。
+      - "com.centurylinklabs.watchtower.enable=true"
+      - "com.centurylinklabs.watchtower.scope=dysync"
     dns:
       - 223.5.5.5
       - 114.114.114.114
@@ -40,14 +47,27 @@ services:
     # devices:
     #   - /dev/dri:/dev/dri
 
-  dysync-chrome:
-    image: chromedp/headless-shell:latest
-    container_name: dysync-chrome
+  dysync-updater:
+    image: containrrr/watchtower:1.7.1
     restart: unless-stopped
-    depends_on:
-      - dysync
-    # 只在 dysync 的容器网络内开放调试端口，不要映射到 NAS 主机。
-    network_mode: "service:dysync"
-    # 如需验证码画面显示中文，可挂载包含 .ttf/.otf/.ttc 的字体目录。
-    # volumes:
-    #   - /vol2/1000/media/dysync/fonts:/usr/share/fonts/truetype/dysync:ro
+    # 只在网页点击一键更新时执行，不定时自动安装。
+    command: --http-api-update --http-api-metrics --label-enable --scope dysync
+    environment:
+      - WATCHTOWER_HTTP_API_TOKEN=ChangeMeToYourOwnRandomToken32Chars
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    labels:
+      # 更新服务不更新自身。
+      - "com.centurylinklabs.watchtower.enable=false"
+
+  # 可选扫码登录：同时取消上方 QrBrowserUrl 和以下服务的注释。
+  # dysync-chrome:
+  #   image: chromedp/headless-shell:latest
+  #   container_name: dysync-chrome
+  #   restart: unless-stopped
+  #   depends_on:
+  #     - dysync
+  #   # 只在 Compose 内网开放调试端口，不要映射到 NAS 主机。
+  #   # 如需验证码画面显示中文，可挂载包含 .ttf/.otf/.ttc 的字体目录。
+  #   # volumes:
+  #   #   - /vol2/1000/media/dysync/fonts:/usr/share/fonts/truetype/dysync:ro

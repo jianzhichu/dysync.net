@@ -854,23 +854,26 @@ const exportConfig = () => {
           const url = URL.createObjectURL(blob);
           const a = document.createElement('a');
           a.href = url;
-          a.download = `配置及手动关注列表备份_${new Date().getTime()}.json`;
+          a.download = `系统及账号分类配置备份_${new Date().getTime()}.json`;
           document.body.appendChild(a);
           a.click();
 
           document.body.removeChild(a);
           URL.revokeObjectURL(url);
 
-          message.success('导出配置及手动关注列表导出成功');
+          message.success('系统、账号、关注和分类配置已导出');
           floatMenuVisible.value = false;
+        } else {
+          message.error(res.message || '导出配置失败', 8);
         }
       })
       .catch((x) => {
         console.error('导出接口请求失败:', x);
+        message.error('导出配置失败，请稍后重试');
       });
   } catch (error) {
     console.error('导出配置及手动关注列表失败:', error);
-    message.error('导出配置及手动关注列表失败，请稍后重试');
+    message.error('导出配置失败，请稍后重试');
   }
 };
 
@@ -905,16 +908,17 @@ const handleImportFile = (e: Event) => {
         .ImportConf(importData)
         .then((res) => {
           if (res.code === 0) {
-            message.success('配置及手动关注列表导入成功,下次运行会按新的配置规则运行。');
+            message.success(res.data?.message || '配置导入成功，已刷新同步调度', 8);
             floatMenuVisible.value = false;
             getConfig();
           } else {
-            message.error('配置及手动关注列表导入失败');
+            message.error(res.message || '配置导入失败', 8);
           }
-        });
+        })
+        .catch(() => message.error('配置导入请求失败，请检查服务连接', 8));
     } catch (error) {
       console.error('解析配置文件失败:', error);
-      message.error(`配置及手动关注列表导入失败：${(error as Error).message}`);
+      message.error(`配置导入失败：${(error as Error).message}`);
     } finally {
       target.value = '';
     }
@@ -1181,7 +1185,7 @@ const renfo = () => {
 
 /* 页面整体 */
 .system-config-page {
-  min-height: calc(100vh - 90px);
+  min-height: 0;
   border-radius: 16px !important;
   background: radial-gradient(circle at 100% 0, rgba(124, 58, 237, 0.055), transparent 28%), #f7f9fc !important;
 }

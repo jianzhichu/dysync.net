@@ -71,7 +71,7 @@ namespace dy.net.service
         {
             if (_configurationService.HasDockerDatabaseOverride)
             {
-                throw new InvalidOperationException("当前数据库由 Docker Compose 环境变量指定，请修改 Compose 配置后重建容器");
+                throw new InvalidOperationException("请先准备迁移以保存旧库连接，再移除 Compose 数据库变量并重建容器，然后迁移");
             }
 
             // Validate the shape before accepting the background task. Connection and
@@ -171,7 +171,7 @@ namespace dy.net.service
             {
                 status.State = DatabaseMigrationJobStates.Running;
                 status.StartedAt = DateTime.UtcNow;
-                status.Message = "后台迁移已开始";
+                status.Message = "数据迁移已开始";
             }, forcePersist: true);
 
             try

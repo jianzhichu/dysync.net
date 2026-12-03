@@ -51,7 +51,7 @@ namespace dy.net.repository
                 .WhereIF(!dto.UnOpen && dto.FullSync, x => x.OpenSync && x.FullSync);
                 //.WhereIF(!dto.OpenSync, x => !x.OpenSync && !x.FullSync);
             var totalCount = await where.CountAsync();
-            var list = await where.OrderByDescending(x => x.OpenSync).OrderByDescending(x => x.LastSyncTime).Skip((dto.PageIndex - 1) * dto.PageSize).Take(dto.PageSize).ToListAsync();
+            var list = await where.OrderByDescending(x => x.OpenSync).OrderByDescending(x => x.LastSyncTime).OrderByDescending(x => x.Id).Skip((dto.PageIndex - 1) * dto.PageSize).Take(dto.PageSize).ToListAsync();
             return (list, totalCount);
         }
 

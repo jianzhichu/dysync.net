@@ -9,9 +9,9 @@
       </div>
       <div class="search-area">
 
-        未开启<a-switch v-model:checked="quaryData.unOpen" @change="onSyncFilterChange" size="small" />
-        同步<a-switch v-model:checked="quaryData.openSync" @change="onSyncFilterChange" size="small" />
-        全同步<a-switch v-model:checked="quaryData.fullSync" @change="onSyncFilterChange" size="small" />
+        仅显示未开启同步的<a-switch v-model:checked="quaryData.unOpen" @change="onSyncFilterChange" size="small" />
+        显示已开启同步的<a-switch v-model:checked="quaryData.openSync" @change="onSyncFilterChange" size="small" />
+        显示已开启全同步的<a-switch v-model:checked="quaryData.fullSync" @change="onSyncFilterChange" size="small" />
         <!-- 搜索按钮 -->
         <a-button type="default" class="search-btn" @click="toggleSearchInput">
           <CloseOutlined v-if="searchInputVisible" />
@@ -19,10 +19,14 @@
         </a-button>
         <transition name="search-input-fade">
           <div v-if="searchInputVisible" class="search-input-wrapper">
-            <a-input v-model:value="quaryData.followUserName" placeholder="输入博主用户名或抖音号，按回车" allow-clear @pressEnter="handleSearch" class="search-input" ref="searchInputRef" />
+            <AuthorAutocomplete v-model:value="quaryData.followUserName" source="follows" :account-id="activeTabKey" placeholder="输入博主名称或抖音号" @pressEnter="handleSearch" class="search-input" ref="searchInputRef" />
           </div>
         </transition>
-        <a-button type="primary" class="sync-btn" @click="handleAdd" :disabled="isAddDisabled">
+        <a-button class="sync-btn follow-query-btn" @click="handleSearch" :loading="loading">
+          <SearchOutlined />
+          <span class="sync-btn-text">查询</span>
+        </a-button>
+        <a-button type="primary" class="sync-btn follow-add-btn" @click="handleAdd" :disabled="isAddDisabled">
           <PlusOutlined />
           <span class="sync-btn-text">新增</span>
         </a-button>
@@ -33,108 +37,49 @@
         </a-button>
       </div>
     </div>
-    <!-- 卡片列表区域 -->
-    <div ref="cardListRef" class="card-list-container" @scroll.passive="handleScroll">
-      <a-card v-for="(item, index) in currentTabData" :key="item.id" :data-key="item.id" class="custom-card" :bordered="true" :hoverable="true" :class="{ 'no-followed-card': item.isNoFollowed }">
-        <div class="card-inner">
-          <!-- 非关注标记 -->
-          <!-- <div v-if="item.isNoFollowed" class="no-followed-tag">
-            非关注
-          </div> -->
-
-          <div class="card-switch">
-            <a-switch v-model:checked="item.openSync" @change="(checked) => handleSwitchChange(item, checked)" checked-children="开" un-checked-children="关" />
-          </div>
-
-          <div class="card-main-content">
-            <div class="avatar-wrapper" @click="goDouyinUp(item)">
-              <a-avatar shape="circle" size="large" :src="item.uperAvatar" v-if="item.uperAvatar" />
-              <a-avatar shape="circle" size="large" v-else class="avatar-placeholder">
-                {{ item.uperName.charAt(0) }}
-              </a-avatar>
+    <a-table class="follow-record-table" size="small" bordered row-key="id" :columns="followColumns" :data-source="currentTabData" :pagination="followPagination" :loading="loading" table-layout="fixed" :scroll="{ x: 1120 }" @change="changeFollowPage">
+      <template #bodyCell="{ column, record: item }">
+        <div v-if="column.key === 'author'" class="follow-author">
+          <button type="button" class="follow-avatar" @click="goDouyinUp(item)" :aria-label="`打开${item.uperName}的抖音主页`" title="打开抖音主页">
+            <a-avatar :size="30" :src="item.uperAvatar || undefined">{{ item.uperName?.charAt(0) }}</a-avatar>
+          </button>
+          <div class="follow-author-info">
+            <div class="follow-author-title">
+              <button type="button" class="follow-author-name" @click="goToRecordPage(item)" :title="`查看${item.uperName}的全部记录`">{{ item.uperName }}</button>
+              <span v-if="item.isNoFollowed" class="follow-manual-badge">非关注</span>
             </div>
-            <div class="card-content">
-              <div class="card-name">
-                <!-- 博主姓名增加点击跳转 -->
-                <span class="author-name-link" @click="goToRecordPage(item)" :title="'查看该博主的全部记录'">
-                  {{ item.uperName }}
-                </span>
-                <span style="font-size:12px;">{{item.douyinNo?`(${item.douyinNo})`:''}}</span>
-                <!-- 非关注小标记 -->
-                <span v-if="item.isNoFollowed" class="no-followed-badge">非关注</span>
-                <!-- 删除按钮（仅非关注项显示，放在名字+非关注后面）v-if="item.isNoFollowed"  -->
-                <a-button type="text" class="delete-btn" @click="(e) => { e.stopPropagation(); handleDeleteItem(item); }" :disabled="item.isSaving" title="删除博主">
-                  <close-outlined />
-                </a-button>
-              </div>
-              <!-- 签名多行显示：高度控制 + 溢出截断 + Tooltip气泡 -->
-              <div class="card-desc">
-                <a-tooltip placement="top" :title="item.signature || '无签名'">
-                  <span class="signature-text">
-                    {{ truncateText(item.signature || '无签名', 30) }}
-                  </span>
-                </a-tooltip>
-              </div>
-              <div class="card-path-sync-container">
-                <template v-if="!item.openSync">
-                  <span class="path-placeholder"></span>
-                </template>
-                <template v-else>
-                  <div class="path-area">
-                    <template v-if="item.isEditing">
-                      <div class="edit-input-group">
-                        <!-- 输入框禁用：item.isSaving 为 true 时 -->
-                        <a-input v-model:value="item.savePath" placeholder="请输入文件夹名称" @keypress.enter="() => handleSavePath(item)" maxlength="30" :disabled="item.isSaving" />
-                        <!-- 保存按钮禁用：item.isSaving 为 true 时 -->
-                        <a-button type="text" class="edit-btn" @click="() => handleSavePath(item)" :disabled="item.isSaving">
-                          <SaveOutlined />
-                        </a-button>
-                      </div>
-                    </template>
-                    <template v-else>
-                      <span class="path-text" :class="{ 'path-empty': !item.savePath }">
-                        {{ item.savePath || '默认用博主名字' }}
-                      </span>
-                      <!-- 编辑按钮禁用：item.isSaving 为 true 时 -->
-                      <a-button type="text" class="edit-btn" @click="() => handleEditPath(item)" title="编辑文件夹名称" :disabled="item.isSaving">
-                        <EditOutlined />
-                      </a-button>
-                    </template>
-                  </div>
-                  <div class="sync-switch-wrapper original-quality-switch">
-                    <span class="sync-label">原画</span>
-                    <a-switch v-model:checked="item.downloadOriginalQuality" size="small" @change="(checked) => handleOriginalQualityChange(item, checked)" />
-                  </div>
-                  <div class="sync-switch-wrapper">
-                    <span class="sync-label">全量</span>
-                    <a-switch v-model:checked="item.fullSync" size="small" @change="(checked) => handleSyncChange(item, checked)" />
-                  </div>
-                </template>
-              </div>
-            </div>
+            <span class="follow-account-number">{{ item.douyinNo || '未设置抖音号' }}</span>
           </div>
         </div>
-      </a-card>
-
-      <!--
-        无限滚动哨兵：
-        IntersectionObserver 同时兼容“容器内部滚动”和“页面滚动”。
-        scroll 事件仍保留，作为旧浏览器和特殊布局的兜底。
-      -->
-      <div v-show="hasMore && !noMoreData" ref="loadMoreSentinelRef" class="load-more-sentinel" aria-hidden="true"></div>
-
-      <!-- 加载状态 -->
-      <div v-if="loading" class="loading-container">
-        <a-spin size="middle" />
-        <span class="loading-text">加载中...</span>
-      </div>
-      <!-- 无更多数据 -->
-      <div v-if="noMoreData && followData.length > 0" class="no-more-container">暂无更多数据</div>
-      <!-- 空状态 -->
-      <div v-if="followData.length === 0 && !loading" class="empty-container">
-        <Empty description="暂无关注用户" />
-      </div>
-    </div>
+        <div v-else-if="column.key === 'signature'" class="follow-signature">
+          <a-tooltip placement="top" :title="item.signature || '无签名'"><span>{{ item.signature || '无签名' }}</span></a-tooltip>
+        </div>
+        <div v-else-if="column.key === 'folder'" class="follow-folder">
+          <template v-if="item.openSync">
+            <div v-if="item.isEditing" class="edit-input-group">
+              <a-input v-model:value="item.savePath" placeholder="请输入文件夹名称" @keypress.enter="() => handleSavePath(item)" maxlength="30" :disabled="item.isSaving" />
+              <a-button type="text" @click="() => handleSavePath(item)" :disabled="item.isSaving" title="保存文件夹名称" aria-label="保存文件夹名称"><SaveOutlined /></a-button>
+            </div>
+            <template v-else>
+              <span class="follow-folder-text" :title="item.savePath || '默认用博主名字'">{{ item.savePath || '默认用博主名字' }}</span>
+              <a-button type="text" @click="() => handleEditPath(item)" title="编辑文件夹名称" :disabled="item.isSaving" aria-label="编辑文件夹名称"><EditOutlined /></a-button>
+            </template>
+          </template>
+          <span v-else class="follow-muted">—</span>
+        </div>
+        <template v-else-if="column.key === 'quality'">
+          <a-switch v-if="item.openSync" v-model:checked="item.downloadOriginalQuality" size="small" @change="(checked) => handleOriginalQualityChange(item, checked)" :aria-label="`${item.uperName}原画下载`" />
+          <span v-else class="follow-muted">—</span>
+        </template>
+        <template v-else-if="column.key === 'fullSync'">
+          <a-switch v-if="item.openSync" v-model:checked="item.fullSync" size="small" @change="(checked) => handleSyncChange(item, checked)" :aria-label="`${item.uperName}全量同步`" />
+          <span v-else class="follow-muted">—</span>
+        </template>
+        <a-switch v-else-if="column.key === 'sync'" v-model:checked="item.openSync" @change="(checked) => handleSwitchChange(item, checked)" checked-children="开" un-checked-children="关" :aria-label="`${item.uperName}同步开关`" />
+        <a-button v-else-if="column.key === 'action'" type="text" danger @click="handleDeleteItem(item)" :disabled="item.isSaving" title="删除博主" aria-label="删除博主"><DeleteOutlined /></a-button>
+      </template>
+      <template #emptyText>暂无关注用户</template>
+    </a-table>
 
     <a-modal v-model:visible="addModalVisible" title="新增非关注博主" :width="600" :confirm-loading="addFormLoading" @ok="handleAddSubmit" @cancel="handleAddCancel">
       <a-form :model="addForm" :rules="addFormRules" ref="addFormRef" layout="horizontal" class="add-form" :label-col="{ span: 6 }" :wrapper-col="{ span: 17 }">
@@ -172,6 +117,7 @@
 import { ref, computed, onMounted, onUnmounted, UnwrapRef, reactive, nextTick, Ref } from 'vue';
 import { message, Spin, Empty, Tooltip, Modal, Form, FormInstance, Popconfirm } from 'ant-design-vue';
 import { useApiStore } from '@/store';
+import AuthorAutocomplete from '@/components/AuthorAutocomplete.vue';
 // 顶部新增导入
 import { useRouter } from 'vue-router';
 import { useRouteParamStore } from '@/store/routeParam';
@@ -241,18 +187,13 @@ const followData = ref<FollowItem[]>([]);
 
 // 状态变量
 const loading = ref(false);
-const noMoreData = ref(false);
-const hasMore = ref(true);
-const searchInputVisible = ref(false);
-const searchInputRef = ref<HTMLInputElement | null>(null);
+const searchInputVisible = ref(true);
+const searchInputRef = ref<{ focus: () => void } | null>(null);
 const isSyncDisabled = ref(false);
 const isAddDisabled = ref(false);
 
-// 无限滚动相关 DOM 与观察器
-const cardListRef = ref<HTMLDivElement | null>(null);
-const loadMoreSentinelRef = ref<HTMLDivElement | null>(null);
-let loadMoreObserver: IntersectionObserver | null = null;
-let deferredLoadTimer: ReturnType<typeof setTimeout> | null = null;
+let followRequestId = 0;
+const followTotal = ref(0);
 
 // 新增表单相关
 const addModalVisible = ref(false);
@@ -301,8 +242,8 @@ const addFormErrors = ref({
 
 // 搜索参数
 const quaryData: UnwrapRef<QuaryParam> = reactive({
-  pageIndex: 0,
-  pageSize: 20,
+  pageIndex: 1,
+  pageSize: 10,
   followUserName: null,
   mySelfId: '',
   openSync: false,
@@ -311,37 +252,13 @@ const quaryData: UnwrapRef<QuaryParam> = reactive({
 });
 
 // 生命周期 - 挂载时初始化
-onMounted(async () => {
-  quaryData.pageIndex = 0;
-
-  // 等待列表 DOM 挂载后启用底部哨兵。
-  await nextTick();
-  setupLoadMoreObserver();
-
-  initData();
-});
-
-const onSyncFilterChange = () => {
-  resetPagingState();
-  initData();
-};
-
-// 生命周期 - 卸载时释放观察器和延迟任务
-onUnmounted(() => {
-  loadMoreObserver?.disconnect();
-  loadMoreObserver = null;
-
-  if (deferredLoadTimer) {
-    clearTimeout(deferredLoadTimer);
-    deferredLoadTimer = null;
-  }
-});
+onMounted(() => { initData(); });
+onUnmounted(() => { followRequestId++; });
+const onSyncFilterChange = () => { resetPagingState(); void GetFollows(true); };
 
 // 重置分页状态。所有筛选、搜索和 Tab 切换都必须从第一页重新开始。
 const resetPagingState = () => {
-  quaryData.pageIndex = 0;
-  noMoreData.value = false;
-  hasMore.value = true;
+  quaryData.pageIndex = 1;
 };
 
 // 初始化数据（统一入口，避免循环）
@@ -355,8 +272,7 @@ const initData = () => {
       GetFollows(true);
     } else {
       followData.value = [];
-      noMoreData.value = true;
-      hasMore.value = false;
+      followTotal.value = 0;
     }
   });
 };
@@ -385,122 +301,62 @@ const GetCookies = (): Promise<void> => {
   });
 };
 
-// 当前哨兵接近可视区域时继续加载。
-// 首屏数据不足以形成滚动条时，也会自动补取下一页。
-const scheduleLoadMoreIfNeeded = () => {
-  if (deferredLoadTimer) {
-    clearTimeout(deferredLoadTimer);
-  }
+const followColumns = [
+  { title: '博主', key: 'author', width: 260 },
+  { title: '签名', key: 'signature', ellipsis: true },
+  { title: '保存文件夹', key: 'folder', width: 240 },
+  { title: '原画', key: 'quality', width: 70, align: 'center' as const },
+  { title: '全量', key: 'fullSync', width: 70, align: 'center' as const },
+  { title: '同步', key: 'sync', width: 86, align: 'center' as const },
+  { title: '操作', key: 'action', width: 64, align: 'center' as const },
+];
+const followPagination = computed(() => ({
+  current: quaryData.pageIndex,
+  pageSize: quaryData.pageSize,
+  total: followTotal.value,
+  showSizeChanger: true,
+  pageSizeOptions: ['10', '20', '50', '100'],
+  showTotal: (total: number) => `共 ${total} 条`,
+  disabled: loading.value,
+}));
+function changeFollowPage(page: { current: number; pageSize: number }) {
+  quaryData.pageIndex = page.pageSize === quaryData.pageSize ? page.current : 1;
+  quaryData.pageSize = page.pageSize;
+  void GetFollows();
+}
 
-  deferredLoadTimer = setTimeout(() => {
-    deferredLoadTimer = null;
-
-    if (loading.value || !hasMore.value || noMoreData.value) {
-      return;
-    }
-
-    const sentinel = loadMoreSentinelRef.value;
-    if (!sentinel) {
-      return;
-    }
-
-    const rect = sentinel.getBoundingClientRect();
-    const preloadDistance = 180;
-
-    if (rect.top <= window.innerHeight + preloadDistance) {
-      GetFollows(false);
-    }
-  }, 60);
-};
-
-// 获取关注用户列表
-const GetFollows = (isReset = false) => {
-  if (loading.value) {
-    return;
-  }
-
-  if (!isReset && (!hasMore.value || noMoreData.value)) {
-    return;
-  }
-
-  if (!activeTabKey.value) {
-    return;
-  }
-
-  if (isReset) {
-    resetPagingState();
-    quaryData.mySelfId = activeTabKey.value;
-  }
-
-  const requestedPage = isReset ? 0 : quaryData.pageIndex;
-  const requestParams: QuaryParam = {
-    ...quaryData,
-    pageIndex: requestedPage,
-    mySelfId: activeTabKey.value,
-  };
-
+async function GetFollows(isReset = false): Promise<void> {
+  if (isReset) resetPagingState();
+  const requestId = ++followRequestId;
+  if (!activeTabKey.value) { followData.value = []; followTotal.value = 0; loading.value = false; return; }
+  const params: QuaryParam = { ...quaryData, mySelfId: activeTabKey.value };
   loading.value = true;
-
-  useApiStore()
-    .FollowList(requestParams)
-    .then((res) => {
-      if (res.code !== 0) {
-        throw new Error(res.message || '获取关注用户列表失败');
-      }
-
-      const rawData = Array.isArray(res.data?.data) ? res.data.data : [];
-      const total = Number(res.data?.total) || 0;
-
-      const formattedData: FollowItem[] = rawData.map((item: FollowItem) => ({
-        ...item,
-        isSaving: false,
-        isEditing: item.isEditing ?? false,
-        uperId: item.uperId || item.id,
-        isNoFollowed: item.isNoFollowed ?? false,
-      }));
-
-      if (isReset) {
-        followData.value = formattedData;
-      } else {
-        const existingKeys = new Set(followData.value.map((item) => item.id));
-        const uniqueNewData = formattedData.filter((item) => !existingKeys.has(item.id));
-        followData.value = [...followData.value, ...uniqueNewData];
-      }
-
-      // 更新当前 Tab 总数。
-      const tabIndex = tabList.value.findIndex((tab) => tab.key === activeTabKey.value);
-      if (tabIndex !== -1) {
-        tabList.value[tabIndex].total = total;
-      }
-
-      const loadedForCurrentTab = followData.value.filter((item) => item.mySelfId === activeTabKey.value).length;
-
-      const reachedTotal = total > 0 && loadedForCurrentTab >= total;
-      const emptyPage = formattedData.length === 0;
-      const shortPage = formattedData.length < requestParams.pageSize;
-
-      noMoreData.value = reachedTotal || emptyPage || shortPage;
-      hasMore.value = !noMoreData.value;
-
-      // 只有本页成功返回后才推进页码，避免请求失败造成跳页。
-      quaryData.pageIndex = requestedPage + 1;
-    })
-    .catch((err) => {
-      console.error('获取关注用户列表异常：', err);
-      message.error(err instanceof Error ? err.message : '网络异常，请重试');
-
-      // 请求失败不直接判定“没有更多”，允许用户继续滚动重试。
-      hasMore.value = true;
-      noMoreData.value = false;
-    })
-    .finally(() => {
-      loading.value = false;
-
-      nextTick(() => {
-        scheduleLoadMoreIfNeeded();
-      });
-    });
-};
+  followData.value = [];
+  try {
+    const response = await useApiStore().FollowList(params);
+    if (requestId !== followRequestId) return;
+    if (response.code !== 0) throw new Error(response.message || '获取关注列表失败');
+    const total = Math.max(0, Number(response.data?.total) || 0);
+    const lastPage = Math.max(1, Math.ceil(total / params.pageSize));
+    if (params.pageIndex > lastPage) {
+      quaryData.pageIndex = lastPage;
+      await GetFollows();
+      return;
+    }
+    followTotal.value = total;
+    followData.value = (Array.isArray(response.data?.data) ? response.data.data : []).map((item: FollowItem) => ({
+      ...item, isSaving: false, isEditing: false, uperId: item.uperId || item.id, isNoFollowed: item.isNoFollowed ?? false
+    }));
+    if (!params.followUserName && !params.openSync && !params.fullSync && !params.unOpen) {
+      const tab = tabList.value.find(item => item.key === params.mySelfId);
+      if (tab) tab.total = total;
+    }
+  } catch (error: any) {
+    if (requestId === followRequestId) message.error(error?.message || '获取关注列表失败，请重试');
+  } finally {
+    if (requestId === followRequestId) loading.value = false;
+  }
+}
 
 // 切换搜索框显示/隐藏
 const toggleSearchInput = () => {
@@ -514,7 +370,7 @@ const toggleSearchInput = () => {
     // 隐藏时清空搜索条件并重新加载
     if (quaryData.followUserName) {
       quaryData.followUserName = null;
-      quaryData.pageIndex = 0;
+      quaryData.pageIndex = 1;
       GetFollows(true);
     }
   }
@@ -531,7 +387,7 @@ const handleSearch = () => {
 const handleTabChange = (key: string) => {
   activeTabKey.value = key;
   quaryData.mySelfId = key;
-  searchInputVisible.value = false;
+  searchInputVisible.value = true;
   quaryData.followUserName = null;
 
   resetPagingState();
@@ -542,63 +398,6 @@ const handleTabChange = (key: string) => {
 const currentTabData = computed(() => {
   return followData.value.filter((item) => item.mySelfId === activeTabKey.value);
 });
-
-// 统一触发下一页加载。
-const loadNextPage = () => {
-  if (loading.value || !hasMore.value || noMoreData.value) {
-    return;
-  }
-
-  GetFollows(false);
-};
-
-// IntersectionObserver 使用浏览器视口作为 root。
-// 它既能感知 card-list-container 内部滚动，也能兼容窄屏下页面本身滚动。
-const setupLoadMoreObserver = () => {
-  loadMoreObserver?.disconnect();
-
-  if (!('IntersectionObserver' in window)) {
-    return;
-  }
-
-  const sentinel = loadMoreSentinelRef.value;
-  if (!sentinel) {
-    return;
-  }
-
-  loadMoreObserver = new IntersectionObserver(
-    (entries) => {
-      if (entries.some((entry) => entry.isIntersecting)) {
-        loadNextPage();
-      }
-    },
-    {
-      root: null,
-      rootMargin: '0px 0px 180px 0px',
-      threshold: 0.01,
-    }
-  );
-
-  loadMoreObserver.observe(sentinel);
-};
-
-// 滚动事件作为兜底。直接使用事件目标，不再全局 querySelector。
-const handleScroll = (event: Event) => {
-  if (loading.value || !hasMore.value || noMoreData.value) {
-    return;
-  }
-
-  const cardContainer = event.currentTarget as HTMLDivElement | null;
-  if (!cardContainer) {
-    return;
-  }
-
-  const remaining = cardContainer.scrollHeight - cardContainer.scrollTop - cardContainer.clientHeight;
-
-  if (remaining <= 180) {
-    loadNextPage();
-  }
-};
 
 // 开关状态变更（启用/禁用用户）
 const handleSwitchChange = (item: FollowItem, checked: boolean) => {
@@ -624,7 +423,7 @@ const handleEditPath = (item: FollowItem) => {
   // 延迟聚焦输入框
   setTimeout(() => {
     const input = document.querySelector(
-      `.dept-user-card-container .custom-card[data-key="${item.id}"] .edit-input-group .ant-input`
+      `.dept-user-card-container .follow-record-table tr[data-row-key="${item.id}"] .edit-input-group .ant-input`
     ) as HTMLInputElement | null;
     input?.focus();
   }, 100);
@@ -771,7 +570,7 @@ const handleAddSubmit = () => {
             message.success('新增非关注博主成功！');
             addModalVisible.value = false;
             // 重新加载数据
-            quaryData.pageIndex = 0;
+            quaryData.pageIndex = 1;
             GetFollows(true);
 
             // 更新Tab总数
@@ -822,7 +621,8 @@ const handleDeleteItem = (item: FollowItem) => {
           .then((res) => {
             if (res.code === 0) {
               message.success('删除成功！');
-              initData();
+              void GetCookies();
+              void GetFollows();
               resolve(true);
             } else {
               message.error('删除失败：' + (res.message || '未知错误'));
@@ -855,7 +655,7 @@ const goDouyinUp = (item: FollowItem) => {
   max-width: 1500px;
   margin: 0 auto;
   padding: 10px;
-  min-height: 100vh;
+  min-height: 0;
 }
 
 .search-tab-container {
@@ -1505,7 +1305,7 @@ html.dark-mode .hint-desc {
 .dept-user-card-container {
   box-sizing: border-box;
   max-width: 1560px;
-  min-height: 100vh;
+  min-height: 0;
   margin: 0 auto;
   padding: 18px 20px 24px;
   background: radial-gradient(circle at 100% 0, rgba(64, 150, 255, 0.08), transparent 28%),
@@ -2731,5 +2531,150 @@ html.dark-mode .dept-user-card-container .empty-container {
   justify-content: center;
   padding: 0 6px;
   gap: 4px;
+}
+.follow-record-table :deep(.ant-table-thead > tr > th) { padding: 12px; }
+.follow-record-table :deep(.ant-table-tbody > tr > td) { padding: 5px 12px; }
+.follow-record-table .follow-author-info { flex: 1; }
+.follow-record-table .follow-account-number { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.follow-author {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.follow-avatar {
+  flex: 0 0 auto;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  cursor: pointer;
+}
+.follow-author-info {
+  min-width: 0;
+}
+.follow-author-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.follow-author-name {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: #7c3aed;
+  font: inherit;
+  font-size: 14px;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+.follow-author-name:hover {
+  text-decoration: underline;
+}
+.follow-account-number {
+  display: block;
+  margin-top: 0;
+  font-size: 11px;
+  line-height: 16px;
+  color: #9aa3af;
+  overflow-wrap: anywhere;
+}
+.follow-manual-badge {
+  flex: 0 0 auto;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: rgba(124, 58, 237, 0.08);
+  color: #8b5cf6;
+  font-size: 10px;
+}
+.follow-signature {
+  overflow: hidden;
+  font-size: 12px;
+  color: #8a94a2;
+}
+.follow-signature span,
+.follow-folder-text {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.follow-folder {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+}
+.follow-folder-text {
+  flex: 1;
+  min-width: 0;
+  color: #667284;
+}
+.follow-folder :deep(.ant-btn) {
+  flex: 0 0 auto;
+  width: 28px;
+  padding: 0;
+  color: #8b5cf6;
+}
+.follow-folder .edit-input-group {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  margin: 0;
+  padding: 0 4px;
+}
+.follow-folder .edit-input-group :deep(.ant-input) {
+  flex: 1;
+  min-width: 0;
+}
+.follow-center {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.follow-muted {
+  color: #b1b8c3;
+}
+html.dark-mode .follow-author-name {
+  color: #b197fc;
+}
+html.dark-mode .follow-folder-text {
+  color: #b6b7c8;
+}
+@media (max-width: 768px) {
+  .follow-list-heading,
+  .follow-row {
+    padding: 10px 12px;
+  }
+}
+.dept-user-card-container .search-area .sync-btn.follow-query-btn:not(:disabled) {
+  color: #7c3aed !important;
+  border: 1px solid #c4b5fd !important;
+  background: #fff !important;
+  box-shadow: none !important;
+}
+.dept-user-card-container .search-area .sync-btn.follow-query-btn:not(:disabled):hover {
+  border-color: #7c3aed !important;
+  background: #f5f3ff !important;
+}
+.dept-user-card-container .search-area .sync-btn.follow-add-btn:not(:disabled) {
+  color: #fff !important;
+  background: #7c3aed !important;
+  box-shadow: none !important;
+}
+.dept-user-card-container .search-area .sync-btn.follow-add-btn:not(:disabled):hover {
+  background: #6d28d9 !important;
+}
+html.dark-mode .dept-user-card-container .search-area .sync-btn.follow-query-btn:not(:disabled) {
+  color: #c4b5fd !important;
+  border-color: #7c3aed !important;
+  background: transparent !important;
+}
+html.dark-mode .dept-user-card-container .search-area .sync-btn.follow-query-btn:not(:disabled):hover {
+  background: rgba(124, 58, 237, 0.16) !important;
 }
 </style>
