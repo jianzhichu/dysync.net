@@ -14,6 +14,9 @@ public sealed class CategoryScanBudget
     public int Pages { get; private set; }
     public int Downloads { get; private set; }
     public bool Available => Pages < pageLimit && Downloads < downloadLimit && elapsed.Elapsed < timeLimit;
+    public string LimitReason => Pages >= pageLimit ? $"达到扫描页数上限（{pageLimit} 页）"
+        : Downloads >= downloadLimit ? $"达到下载数量上限（{downloadLimit} 条）"
+        : elapsed.Elapsed >= timeLimit ? $"达到扫描时长上限（{timeLimit.TotalMinutes:0.##} 分钟）" : null;
     public CategoryScanBudget(int downloadLimit, int pageLimit = 20, TimeSpan? timeLimit = null)
     { this.downloadLimit = Math.Max(1, downloadLimit); this.pageLimit = Math.Max(1, pageLimit); this.timeLimit = timeLimit ?? TimeSpan.FromMinutes(3); }
     public bool StartPage() { if (!Available) return false; Pages++; return true; }
@@ -33,7 +36,7 @@ public static class CategoryIncrementalSync
         // Episode order is not guaranteed. Keep a bounded resumable sweep instead of
         // stopping at the first known episode, which could hide additions at the tail.
         if (category.CateType is VideoTypeEnum.dy_mix or VideoTypeEnum.dy_series)
-            return await SweepAsync(category, budget, fetch, process, saveProgress, nextCursor, delay, token);
+            return await SweepAsync(category, budget, fetch, process, saveProgress, nextCursor, delay, token, reportCompletion);
         var downloaded = 0;
         var initialized = !string.IsNullOrWhiteSpace(category.SyncBoundaryAwemeId);
         var headComplete = false;
@@ -99,10 +102,11 @@ public static class CategoryIncrementalSync
     private static async Task<int> SweepAsync(DouyinCollectCate category, CategoryScanBudget budget,
         Func<string, Task<DouyinVideoInfoResponse>> fetch,
         Func<DouyinVideoInfoResponse, Task<PageResult>> process, Func<Task> saveProgress,
-        Func<DouyinVideoInfoResponse, string> nextCursor, Func<Task> delay, CancellationToken token)
+        Func<DouyinVideoInfoResponse, string> nextCursor, Func<Task> delay, CancellationToken token, Action<bool> reportCompletion)
     {
         var downloaded = 0;
         var firstPage = true;
+        var completed = false;
         while (budget.StartPage())
         {
             token.ThrowIfCancellationRequested();
@@ -121,8 +125,9 @@ public static class CategoryIncrementalSync
             category.SyncHistoryComplete = data.HasMore != 1;
             category.SyncHistoryCursor = category.SyncHistoryComplete ? null : next;
             await saveProgress();
-            if (category.SyncHistoryComplete) break;
+            if (category.SyncHistoryComplete) { completed = true; break; }
         }
+        reportCompletion?.Invoke(completed);
         return downloaded;
     }
     private static void Validate(DouyinVideoInfoResponse data)

@@ -9,6 +9,24 @@ namespace dy.net.tests.Unit;
 public class CategoryIncrementalSyncTests
 {
     [Theory]
+    [InlineData(VideoTypeEnum.dy_mix, true, false, true)]
+    [InlineData(VideoTypeEnum.dy_series, true, false, true)]
+    [InlineData(VideoTypeEnum.dy_mix, true, true, false)]
+    [InlineData(VideoTypeEnum.dy_mix, false, false, false)]
+    public async Task EpisodeScanReportsActualCompletion(VideoTypeEnum type, bool success, bool hasMore, bool expected)
+    {
+        // A previous completed sweep must not make a failed new sweep look successful.
+        var category = new DouyinCollectCate { CateType = type, SyncHistoryComplete = true };
+        bool? complete = null;
+        await CategoryIncrementalSync.RunAsync(category, new(100, 1),
+            _ => Task.FromResult(Page("next", hasMore, "known")),
+            _ => Task.FromResult(new CategoryIncrementalSync.PageResult(success, 0)),
+            () => Task.CompletedTask, x => x.Cursor, () => Task.CompletedTask, default,
+            result => complete = result);
+        Assert.Equal(expected, complete);
+    }
+
+    [Theory]
     [InlineData(1, true, false, false)]
     [InlineData(2, true, false, true)]
     [InlineData(2, false, false, false)]

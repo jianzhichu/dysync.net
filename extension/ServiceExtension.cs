@@ -1,4 +1,4 @@
-﻿using dy.net.job;
+using dy.net.job;
 using dy.net.model.dto;
 using dy.net.model.entity;
 using dy.net.service;
@@ -305,18 +305,20 @@ namespace dy.net.extension
                     .GetRequiredService<DatabaseConfigurationService>();
                 var databaseSettings = databaseConfiguration.GetActiveSettings();
 
-                Log.Debug("开始执行数据库初始化和 CodeFirst，共 {EntityCount} 个实体", _entityTypes.Length);
+                var startupTimer = System.Diagnostics.Stopwatch.StartNew();
+                Log.Information("开始初始化数据库，共 {EntityCount} 个实体", _entityTypes.Length);
                 databaseConfiguration.EnsureDatabaseAvailable(db, databaseSettings);
                 db.CodeFirst.InitTables(_entityTypes);
+                Log.Information("启动阶段：业务表结构检查完成，耗时 {ElapsedMs} ms", startupTimer.ElapsedMilliseconds);
+                startupTimer.Restart();
                 // Quartz runtime tables use its official ADO schema, not business CodeFirst.
                 QuartzSchemaInitializer.EnsureCreated(db);
-                // CodeFirst 完成后补建业务索引。
-                // 使用 IF NOT EXISTS，已有数据库和重复启动都安全。
-                EnsureDouyinVideoIndexes(db);
-                // 首次升级时从视频表聚合一次；之后所有视频写入均事务性维护统计表。
+                Log.Information("启动阶段：Quartz 表结构检查完成，耗时 {ElapsedMs} ms", startupTimer.ElapsedMilliseconds);
+                startupTimer.Restart();
                 var videoStatisticsService = scope.ServiceProvider
                     .GetRequiredService<DouyinVideoStatisticsService>();
                 await videoStatisticsService.EnsureInitializedAsync();
+                Log.Information("启动阶段：视频统计检查完成，耗时 {ElapsedMs} ms", startupTimer.ElapsedMilliseconds);
                 // Save Compose-selected settings only after the database initialized
                 // successfully, so they remain available as the migration source if
                 // the Compose overrides are temporarily removed later.
@@ -495,79 +497,6 @@ namespace dy.net.extension
 
             return services;
         }
-
-        /// <summary>
-        /// 启动时为 dy_collect_video 补建常用查询索引。
-        /// 仅由 InitializeDatabaseAsync 调用，一个进程最多执行一次。
-        /// </summary>
-        private static void EnsureDouyinVideoIndexes(
-            ISqlSugarClient db)
-        {
-            var isMySql = db.CurrentConnectionConfig.DbType == DbType.MySql;
-            var isPostgreSql = db.CurrentConnectionConfig.DbType == DbType.PostgreSQL;
-            var quote = isMySql ? "`" : "\"";
-            var ifNotExists = isMySql ? string.Empty : "IF NOT EXISTS ";
-            // SqlSugar PostgreSQL CodeFirst normalizes unconfigured entity column names
-            // to lower case. Quoted PascalCase identifiers therefore address different,
-            // non-existent columns (for example "AwemeId" instead of "awemeid").
-            string Q(string name)
-            {
-                var identifier = isPostgreSql ? name.ToLowerInvariant() : name;
-                return $"{quote}{identifier}{quote}";
-            }
-
-            (string Name, string Sql)[] indexes =
-            {
-                // 按作品 ID 查询、去重和批量存在性判断。
-                ("idx_dy_collect_video_aweme_id", $"CREATE INDEX {ifNotExists}{Q("idx_dy_collect_video_aweme_id")} ON {Q("dy_collect_video")} ({Q("AwemeId")})"),
-
-                // 默认分页、最近记录和同步日期范围查询。
-                ("idx_dy_collect_video_sync_time", $"CREATE INDEX {ifNotExists}{Q("idx_dy_collect_video_sync_time")} ON {Q("dy_collect_video")} ({Q("SyncTime")} DESC)"),
-
-                // 按视频类型筛选并按同步时间倒序。
-                ("idx_dy_collect_video_type_sync", $"CREATE INDEX {ifNotExists}{Q("idx_dy_collect_video_type_sync")} ON {Q("dy_collect_video")} ({Q("ViedoType")}, {Q("SyncTime")} DESC)"),
-
-                // 按账号筛选并按同步时间倒序。
-                ("idx_dy_collect_video_cookie_sync", $"CREATE INDEX {ifNotExists}{Q("idx_dy_collect_video_cookie_sync")} ON {Q("dy_collect_video")} ({Q("CookieId")}, {Q("SyncTime")} DESC)"),
-
-                // 同时按视频类型、账号筛选。
-                ("idx_dy_collect_video_type_cookie_sync", $"CREATE INDEX {ifNotExists}{Q("idx_dy_collect_video_type_cookie_sync")} ON {Q("dy_collect_video")} ({Q("ViedoType")}, {Q("CookieId")}, {Q("SyncTime")} DESC)"),
-
-                // 收藏夹、合集、短剧的记录数量统计。
-                ("idx_dy_collect_video_category", $"CREATE INDEX {ifNotExists}{Q("idx_dy_collect_video_category")} ON {Q("dy_collect_video")} ({Q("CateId")}, {Q("CateXId")}, {Q("ViedoType")})"),
-
-                // 关注视频重复标题编号查询。
-                ("idx_dy_collect_video_author_title_time", $"CREATE INDEX {ifNotExists}{Q("idx_dy_collect_video_author_title_time")} ON {Q("dy_collect_video")} ({Q("AuthorId")}, {Q("ViedoType")}, {Q("VideoTitleSimplify")}, {Q("CreateTime")} DESC)"),
-
-                // 按博主用户 ID 查询视频。
-                ("idx_dy_collect_video_dy_user_id", $"CREATE INDEX {ifNotExists}{Q("idx_dy_collect_video_dy_user_id")} ON {Q("dy_collect_video")} ({Q("DyUserId")})")
-            };
-
-            foreach (var index in indexes)
-            {
-                if (isMySql &&
-                    DatabaseIndexHelper.MySqlIndexExists(
-                        db,
-                        "dy_collect_video",
-                        index.Name))
-                {
-                    continue;
-                }
-
-                db.Ado.ExecuteCommand(index.Sql);
-            }
-
-            // 更新查询优化器统计信息。MySQL 的 ANALYZE 语法与
-            // SQLite/PostgreSQL 不同，不能使用双引号表名。
-            var analyzeSql = isMySql
-                ? $"ANALYZE TABLE {Q("dy_collect_video")}"
-                : $"ANALYZE {Q("dy_collect_video")}";
-            db.Ado.ExecuteCommand(analyzeSql);
-
-            Log.Debug("dy_collect_video 索引检查完成，索引数量={IndexCount}",indexes.Length);
-        }
-
-
 
         ///// <summary>
         ///// SwaggerUi

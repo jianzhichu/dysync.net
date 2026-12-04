@@ -149,19 +149,7 @@ namespace dy.net.job
             // 遍历每个有效的Cookie，执行同步
             foreach (var cookie in cookies)
             {
-                if (!await DouyinSyncRequestGate.TryEnterAsync(cookie.Id, context.CancellationToken))
-                {
-                    Log.Information("[{UserName}]账号正在执行其他同步任务，本轮跳过，继续检查其他账号", cookie.UserName);
-                    continue;
-                }
-                try
-                {
-                    await ProcessSyncUserCookie(cookie, config, context.CancellationToken);
-                }
-                finally
-                {
-                    DouyinSyncRequestGate.Exit(cookie.Id);
-                }
+                await ProcessSyncUserCookie(cookie, config, context.CancellationToken);
             }
         }
 
@@ -812,6 +800,7 @@ namespace dy.net.job
             var cates = await douyinCollectCateService.GetSyncCates(cookie.Id, VideoType);
             var budget = categoryScanBudget ??= new CategoryScanBudget(config.BatchCount);
             customScanCompleted = true;
+            var hadFailures = false;
             foreach (var cate in cates.OrderBy(x => x.SyncLastScannedAt ?? DateTime.MinValue).ThenBy(x => x.Id))
             {
                 if (VideoType == VideoTypeEnum.dy_custom_collect && cookie.DownCollect && cate.SyncReadyForDefault) continue;
@@ -831,7 +820,9 @@ namespace dy.net.job
                                 var queued = await douyinVideoService.QueueAutomaticAudioExportsAsync(cate, data.AwemeList.Select(x => x.AwemeId));
                                 if (queued > 0) Log.Information("[{CategoryName}]自动创建 {Count} 个音频导出任务，保留原视频", cate.Name, queued);
                             }
-                            return new CategoryIncrementalSync.PageResult(saved && !pageHadDownloadFailures, saved ? count : 0);
+                            var success = saved && !pageHadDownloadFailures;
+                            if (!success) hadFailures = true;
+                            return new CategoryIncrementalSync.PageResult(success, saved ? count : 0);
                         },
                         () => douyinCollectCateService.SaveSyncProgressAsync(cate), GetNextCursor,
                         () => DelayBetweenRequestsAsync(cancellationToken, 2, 9), cancellationToken,
@@ -841,12 +832,16 @@ namespace dy.net.job
                         await douyinCollectCateService.MarkReadyForDefaultAsync(cate.Id);
                 }
                 catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
-                catch (Exception ex) { Log.Warning(ex, "分类同步暂停并保留断点 {CategoryId} {CategoryName}", cate.Id, cate.Name); }
+                catch (Exception ex) { hadFailures = true; Log.Warning(ex, "分类同步暂停并保留断点 {CategoryId} {CategoryName}", cate.Id, cate.Name); }
                 customScanCompleted &= categoryComplete;
                 // Only update fairness metadata here, never persist an uncommitted progress transition.
                 await douyinCollectCateService.TouchSyncScanAsync(cate.Id);
             }
-            Log.Information("[{UserName}][{Type}]本轮分类扫描结束：{Pages} 页，下载 {Downloads} 条；预算耗尽时下轮续扫", cookie.UserName, VideoType.GetDesc(), budget.Pages, budget.Downloads);
+            var status = hadFailures ? "部分分类处理失败，未完成部分下轮重试"
+                : customScanCompleted ? "已完成本轮扫描"
+                : budget.LimitReason is string reason ? $"{reason}，未完成部分下轮续扫"
+                : "仍有分类未完成，下轮继续扫描";
+            Log.Information("[{UserName}][{Type}]本轮分类扫描结束：累计扫描 {Pages} 页，下载 {Downloads} 条；{Status}", cookie.UserName, VideoType.GetDesc(), budget.Pages, budget.Downloads, status);
         }
         private async Task<(int syncCount, string cursor, bool hasMore)> GetAndSaveViedos(DouyinCookie cookie, AppConfig config, int syncCount, string cursor, bool hasMore, DouyinFollowed followed = null, DouyinCollectCate cate = null, CancellationToken cancellationToken = default)
         {

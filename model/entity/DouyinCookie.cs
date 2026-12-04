@@ -1,8 +1,9 @@
-﻿using SqlSugar;
+using SqlSugar;
 
 namespace dy.net.model.entity
 {
     [SugarTable(TableName = "dy_cookie")]
+    [SqlSugar.SugarIndex("idx_dy_cookie_my_user", nameof(MyUserId), SqlSugar.OrderByType.Asc)]
     public class DouyinCookie
     {
 

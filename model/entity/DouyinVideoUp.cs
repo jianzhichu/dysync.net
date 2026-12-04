@@ -1,4 +1,4 @@
-﻿using SqlSugar;
+using SqlSugar;
 
 namespace dy.net.model.entity
 {
@@ -7,6 +7,7 @@ namespace dy.net.model.entity
     /// </summary>
 
     [SqlSugar.SugarTable("dy_videoup")]
+    [SqlSugar.SugarIndex("idx_dy_videoup_uper", nameof(UperId), SqlSugar.OrderByType.Asc)]
     public class DouyinVideoUp
     {
         /// <summary>

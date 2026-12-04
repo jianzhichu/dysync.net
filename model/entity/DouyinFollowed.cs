@@ -1,8 +1,12 @@
-﻿using SqlSugar;
+using SqlSugar;
 
 namespace dy.net.model.entity
 {
     [SugarTable(TableName = "dy_follow")]
+    [SqlSugar.SugarIndex("idx_dy_follow_self_page", nameof(mySelfId), SqlSugar.OrderByType.Asc, nameof(OpenSync), SqlSugar.OrderByType.Desc, nameof(LastSyncTime), SqlSugar.OrderByType.Desc, nameof(Id), SqlSugar.OrderByType.Desc)]
+    [SqlSugar.SugarIndex("idx_dy_follow_self_sec", nameof(mySelfId), SqlSugar.OrderByType.Asc, nameof(SecUid), SqlSugar.OrderByType.Asc)]
+    [SqlSugar.SugarIndex("idx_dy_follow_uper_self", nameof(UperId), SqlSugar.OrderByType.Asc, nameof(mySelfId), SqlSugar.OrderByType.Asc)]
+    [SqlSugar.SugarIndex("idx_dy_follow_sec", nameof(SecUid), SqlSugar.OrderByType.Asc)]
     public class DouyinFollowed
     {
 

@@ -8,6 +8,8 @@ namespace dy.net.model.entity
     /// 收藏夹-自定义收藏夹、合集、短剧
     /// </summary>
     [SugarTable(TableName = "dy_collect_cate")]
+    [SqlSugar.SugarIndex("idx_dy_cate_type_cookie", nameof(CateType), SqlSugar.OrderByType.Asc, nameof(CookieId), SqlSugar.OrderByType.Asc, nameof(Id), SqlSugar.OrderByType.Asc)]
+    [SqlSugar.SugarIndex("idx_dy_cate_cookie_type_sync", nameof(CookieId), SqlSugar.OrderByType.Asc, nameof(CateType), SqlSugar.OrderByType.Asc, nameof(Sync), SqlSugar.OrderByType.Asc)]
     public class DouyinCollectCate
     {
         /// <summary>

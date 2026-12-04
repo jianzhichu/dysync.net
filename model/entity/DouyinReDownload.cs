@@ -1,4 +1,4 @@
-﻿using SqlSugar;
+using SqlSugar;
 
 namespace dy.net.model.entity
 {
@@ -6,6 +6,8 @@ namespace dy.net.model.entity
     /// 重新下载的列表
     /// </summary>
     [SugarTable(TableName = "dy_rd_video")]
+    [SqlSugar.SugarIndex("idx_dy_rd_status", nameof(Status), SqlSugar.OrderByType.Asc)]
+    [SqlSugar.SugarIndex("idx_dy_rd_video", nameof(ViedoId), SqlSugar.OrderByType.Asc)]
     public class DouyinReDownload
     {
         /// <summary>

@@ -36,6 +36,7 @@ namespace dy.net.model.entity
     /// 按一级分类维护的视频数量。
     /// </summary>
     [SugarTable(TableName = "dy_video_category_statistic")]
+    [SqlSugar.SugarIndex("idx_dy_category_stat_count", nameof(VideoCount), SqlSugar.OrderByType.Desc, nameof(Name), SqlSugar.OrderByType.Asc)]
     public class DouyinVideoCategoryStatistic
     {
         // 固定长度哈希键，避免 MySQL utf8mb4 复合字节导致主键索引超长。
@@ -52,6 +53,7 @@ namespace dy.net.model.entity
     /// 按作者 ID 维护的视频数量，供作者统计分页和作者去重计数使用。
     /// </summary>
     [SugarTable(TableName = "dy_video_author_statistic")]
+    [SqlSugar.SugarIndex("idx_dy_author_stat_count", nameof(VideoCount), SqlSugar.OrderByType.Desc, nameof(Name), SqlSugar.OrderByType.Asc)]
     public class DouyinVideoAuthorStatistic
     {
         // 固定长度哈希键，兼容 SQLite/MySQL/PostgreSQL 的主键索引限制。

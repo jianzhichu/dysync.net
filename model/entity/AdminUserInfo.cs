@@ -1,6 +1,7 @@
-﻿namespace dy.net.model.entity
+namespace dy.net.model.entity
 {
     [SqlSugar.SugarTable(TableName = "login_user_info")]
+    [SqlSugar.SugarIndex("idx_login_user_name", nameof(UserName), SqlSugar.OrderByType.Asc)]
     public class AdminUserInfo
     {
         public string UserName { get; set; }
