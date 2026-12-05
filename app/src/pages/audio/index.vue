@@ -282,11 +282,11 @@ onUnmounted(() => {
 }
 .audio-detail-error { color: #ff4d4f; }
 html.dark-mode .audio-name { color: #69b1ff; }
-html.dark-mode .audio-details :deep(.ant-descriptions-item-label) { background: #262626; color: #d9d9d9; }
-html.dark-mode .audio-details :deep(.ant-descriptions-item-content) { background: #1f1f1f; color: #d9d9d9; }
-html.dark-mode .audio-details :deep(.ant-descriptions-view), html.dark-mode .audio-details :deep(.ant-descriptions-row), html.dark-mode .audio-details :deep(.ant-descriptions-item-label), html.dark-mode .audio-details :deep(.ant-descriptions-item-content) { border-color: #434343; }
-:global(html.dark-mode .audio-detail-modal .ant-modal-content), :global(html.dark-mode .audio-detail-modal .ant-modal-header) { background: #1f1f1f; }
-:global(html.dark-mode .audio-detail-modal .ant-modal-title), :global(html.dark-mode .audio-detail-modal .ant-modal-close) { color: #d9d9d9; }
+html.dark-mode .audio-details :deep(.ant-descriptions-item-label) { background: #202037; color: #e8e9ef; }
+html.dark-mode .audio-details :deep(.ant-descriptions-item-content) { background: #1b1b31; color: #e8e9ef; }
+html.dark-mode .audio-details :deep(.ant-descriptions-view), html.dark-mode .audio-details :deep(.ant-descriptions-row), html.dark-mode .audio-details :deep(.ant-descriptions-item-label), html.dark-mode .audio-details :deep(.ant-descriptions-item-content) { border-color: #45475f; }
+:global(html.dark-mode .audio-detail-modal .ant-modal-content), :global(html.dark-mode .audio-detail-modal .ant-modal-header) { background: #1b1b31; }
+:global(html.dark-mode .audio-detail-modal .ant-modal-title), :global(html.dark-mode .audio-detail-modal .ant-modal-close) { color: #e8e9ef; }
 .audio-exports {
   display: flex;
   flex-direction: column;
@@ -389,70 +389,86 @@ html.dark-mode .audio-details :deep(.ant-descriptions-view), html.dark-mode .aud
   color: #ff4d4f;
 }
 html.dark-mode .audio-query-panel {
-  background: #1f1f1f;
-  border-color: #303030;
+  background: #1b1b31;
+  border-color: #34364c;
+  box-shadow: none;
 }
 html.dark-mode .audio-query-fields label {
-  color: #c8c8c8;
+  color: #d8d9e2;
 }
 html.dark-mode .audio-query-actions {
-  border-color: #303030;
+  border-color: #34364c;
 }
 html.dark-mode .audio-description {
-  color: #aaa;
+  color: #a5a8bb;
 }
 html.dark-mode .audio-operation-actions :deep(.ant-btn) {
   color: #b197fc;
 }
 html.dark-mode .audio-record-table :deep(.ant-table) {
-  background: #1f1f1f;
-  color: #d9d9d9;
+  background: #1b1b31;
+  color: #e8e9ef;
 }
 html.dark-mode .audio-record-table :deep(.ant-table-thead > tr > th) {
-  background: #262626;
-  color: #d9d9d9;
-  border-color: #303030;
+  background: #202037;
+  color: #e8e9ef;
+  border-color: #34364c;
 }
 html.dark-mode .audio-record-table :deep(.ant-table-tbody > tr > td) {
-  background: #1f1f1f;
-  border-color: #303030;
+  background: #1b1b31;
+  border-color: #34364c;
 }
 html.dark-mode .audio-record-table :deep(.ant-table-tbody > tr:hover > td) {
-  background: #2a2a2a;
+  background: #282842;
 }
 html.dark-mode .audio-record-table :deep(.ant-table-container),
 html.dark-mode .audio-record-table :deep(.ant-table-cell) {
-  border-color: #303030 !important;
+  border-color: #34364c !important;
 }
 html.dark-mode .audio-query-panel :deep(.ant-input-affix-wrapper),
 html.dark-mode .audio-query-panel :deep(.ant-input),
 html.dark-mode .audio-query-panel :deep(.ant-select-selector) {
-  background: #262626;
-  color: #d9d9d9;
-  border-color: #434343;
+  background: #202037;
+  color: #e8e9ef;
+  border-color: #45475f;
 }
 html.dark-mode .audio-query-panel :deep(.ant-input::placeholder) {
-  color: #777;
+  color: #a0a3b7;
+}
+html.dark-mode .audio-query-panel :deep(.ant-input-affix-wrapper > .ant-input) {
+  background: transparent;
+}
+html.dark-mode .audio-query-panel :deep(.ant-input-affix-wrapper:hover),
+html.dark-mode .audio-query-panel :deep(.ant-select:not(.ant-select-disabled):hover .ant-select-selector),
+html.dark-mode .audio-query-actions :deep(.ant-btn-default:hover) {
+  border-color: #9c78ed;
 }
 html.dark-mode .audio-query-panel :deep(.ant-select-arrow),
 html.dark-mode .audio-query-panel :deep(.ant-input-clear-icon) {
-  color: #999;
+  color: #a5a8bb;
 }
 html.dark-mode .audio-query-actions :deep(.ant-btn-default) {
-  background: #262626;
-  color: #d9d9d9;
-  border-color: #434343;
+  background: #202037;
+  color: #e8e9ef;
+  border-color: #45475f;
 }
 html.dark-mode .audio-record-table :deep(.ant-pagination-item),
 html.dark-mode .audio-record-table :deep(.ant-pagination-item-link),
 html.dark-mode .audio-record-table :deep(.ant-select-selector) {
-  background: #262626;
-  color: #d9d9d9;
-  border-color: #434343;
+  background: #202037;
+  color: #e8e9ef;
+  border-color: #45475f;
 }
 html.dark-mode .audio-record-table :deep(.ant-pagination-item a),
 html.dark-mode .audio-record-table :deep(.ant-pagination-total-text) {
-  color: #d9d9d9;
+  color: #e8e9ef;
+}
+html.dark-mode .audio-record-table :deep(.ant-pagination-item-active) {
+  border-color: #9c78ed;
+  background: #32254b;
+}
+html.dark-mode .audio-record-table :deep(.ant-pagination-item-active a) {
+  color: #d0b7ff;
 }
 @media (max-width: 1000px) {
   .audio-query-fields {

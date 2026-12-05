@@ -187,7 +187,8 @@ namespace dy.net.job
                     if (currentItems?.Any() == true)
                     {
                         collectDataList.AddRange(currentItems.Select(entityConvertFunc));
-                        Log.Information($"[{cookie.UserName}][{logTag}]：获取{currentItems.Count}条，累计{collectDataList.Count}条");
+                        if (cateType != VideoTypeEnum.dy_mix)
+                            Log.Information($"[{cookie.UserName}][{logTag}]：获取{currentItems.Count}条，累计{collectDataList.Count}条");
                     }
 
                     if (hasMore)
@@ -195,6 +196,9 @@ namespace dy.net.job
                         await DelayBetweenRequestsAsync(cancellationToken);
                     }
                 }
+
+                if (cateType == VideoTypeEnum.dy_mix && collectDataList.Any())
+                    Log.Information("[{UserName}][{LogTag}]：本轮累计获取{Count}条", cookie.UserName, logTag, collectDataList.Count);
 
                 // 4. 同步到数据库
                 if (collectDataList.Any())

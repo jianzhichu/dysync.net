@@ -100,6 +100,13 @@ import DatabaseMigrationPanel from '@/components/setting/DatabaseMigrationPanel.
   color: #929ba8;
   font-size: 11px;
 }
+html.dark-mode .note-item {
+  border-color: #34364c;
+  background: #202037;
+}
+html.dark-mode .note-item strong { color: #e8e9ef; }
+html.dark-mode .note-item small { color: #a5a8bb; }
+html.dark-mode .note-index { color: #b8a1f2; }
 @media (max-width: 760px) {
   .page-heading {
     align-items: flex-start;

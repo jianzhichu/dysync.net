@@ -455,85 +455,85 @@ onMounted(() => {
 }
 
 /* 暗色主题 */
-:global(html.dark-mode) .log-page {
+html.dark-mode .log-page {
   background: radial-gradient(circle at 100% 0, rgba(124, 58, 237, 0.12), transparent 30%), #141426;
 }
 
-:global(html.dark-mode) .log-toolbar {
+html.dark-mode .log-toolbar {
   border-color: #303247;
   background: rgba(27, 27, 49, 0.94);
   box-shadow: none;
 }
 
-:global(html.dark-mode) .date-control-group {
+html.dark-mode .date-control-group {
   border-color: #34364c;
   background: #202037;
 }
 
-:global(html.dark-mode) .date-btn {
+html.dark-mode .date-btn {
   color: #aeb1bd !important;
 }
 
-:global(html.dark-mode) .date-btn:not(:disabled):hover {
+html.dark-mode .date-btn:not(:disabled):hover {
   color: #c7a6ff !important;
   background: rgba(169, 112, 255, 0.12) !important;
 }
 
-:global(html.dark-mode) .date-btn:disabled {
+html.dark-mode .date-btn:disabled {
   color: #5f6172 !important;
 }
 
-:global(html.dark-mode) .current-date-text {
+html.dark-mode .current-date-text {
   color: #eceef3;
 }
 
-:global(html.dark-mode) :deep(.log-type-radio-group .ant-radio-button-wrapper) {
+html.dark-mode .log-page :deep(.log-type-radio-group .ant-radio-button-wrapper) {
   color: #bfc1cd;
   border-color: #34364c;
   background: #202037;
 }
 
-:global(html.dark-mode) .copy-btn {
+html.dark-mode .copy-btn {
   color: #c7a6ff !important;
   background: rgba(169, 112, 255, 0.13) !important;
 }
 
-:global(html.dark-mode) .copy-btn:hover {
+html.dark-mode .copy-btn:hover {
   color: #ffffff !important;
   background: #7c3aed !important;
 }
 
-:global(html.dark-mode) :deep(.log-card.ant-card) {
+html.dark-mode .log-page :deep(.log-card.ant-card) {
   border-color: #303247 !important;
   background: #1b1b31 !important;
   box-shadow: none;
 }
 
-:global(html.dark-mode) .log-card-header {
+html.dark-mode .log-card-header {
   border-bottom-color: #303247;
   background: #202037;
 }
 
-:global(html.dark-mode) .log-card-title {
+html.dark-mode .log-card-title {
   color: #e6e7ed;
 }
 
-:global(html.dark-mode) .log-date-badge {
+html.dark-mode .log-date-badge {
   color: #a7a9b5;
   background: #2a2b43;
 }
 
-:global(html.dark-mode) .card-width-pre {
+html.dark-mode .card-width-pre {
   color: #cfd1da;
   background: linear-gradient(180deg, #1b1b31 0%, #18182c 100%);
 }
 
-:global(html.dark-mode) .log-error .card-width-pre {
+html.dark-mode .log-error .card-width-pre {
   color: #ff8a8f !important;
   background: linear-gradient(180deg, #211b2d 0%, #1c1929 100%);
 }
 
-:global(html.dark-mode) .card-width-pre::-webkit-scrollbar-thumb {
+html.dark-mode .card-width-pre::-webkit-scrollbar-thumb {
   background: rgba(210, 212, 225, 0.25);
   background-clip: padding-box;
 }

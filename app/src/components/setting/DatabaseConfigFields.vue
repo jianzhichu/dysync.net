@@ -183,6 +183,27 @@ const updatePort = (value: number | null) => {
 .connection-fields .database-tip { margin: 3px 0 0; font-size: 12px; }
 .credential-note { display: flex; gap: 8px; margin-top: 2px; padding: 8px 10px; border-radius: 8px; background: #f7f8fa; color: #737d8c; font-size: 11px; }
 .credential-note code { color: #596579; }
+html.dark-mode .database-type-card {
+  border-color: #34364c;
+  background: #202037;
+}
+html.dark-mode .database-type-card.selected {
+  border-color: #a78bfa;
+  background: #302444;
+  box-shadow: 0 0 0 2px rgba(167, 139, 250, .12);
+}
+html.dark-mode .database-type-mark { color: #d8d9e2; background: #34364c; }
+html.dark-mode .database-type-card.selected .database-type-mark { color: #fff; background: #7c3aed; }
+html.dark-mode .database-type-content strong { color: #e8e9ef; }
+html.dark-mode .database-type-content small,
+html.dark-mode .database-tip { color: #a5a8bb; }
+html.dark-mode .database-tip.warning { color: #e5bd77; }
+html.dark-mode .database-type-check { color: #c4a7ff; }
+html.dark-mode .sqlite-note { border-color: #315b49; background: #1c322d; }
+html.dark-mode .sqlite-note strong { color: #9bdfb9; }
+html.dark-mode .sqlite-note p { color: #b3c6bc; }
+html.dark-mode .credential-note { color: #a5a8bb; background: #202037; }
+html.dark-mode .credential-note code { color: #d0b7ff; }
 @media (max-width: 640px) {
   .database-type-grid, .field-grid, .field-grid-host { grid-template-columns: 1fr; }
   .connection-fields { padding: 0; }

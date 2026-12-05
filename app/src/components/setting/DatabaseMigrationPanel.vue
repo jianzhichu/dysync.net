@@ -89,7 +89,7 @@
       <DatabaseConfigFields variant="migration" v-model:database-type="form.dbType" v-model:host="form.host" v-model:port="form.port" v-model:user-name="form.userName" v-model:password="form.password" v-model:database-name="form.databaseName" />
     </a-form>
   </a-modal>
-  <a-modal v-model:visible="preparationVisible" title="旧库连接已保存，接下来这样迁移" :width="680" :footer="null">
+  <a-modal v-model:visible="preparationVisible" title="旧库连接已保存，接下来这样迁移" :width="680" :footer="null" wrap-class-name="database-preparation-modal">
     <ol class="migration-preparation-steps">
       <li>保留当前 <code>/app/db</code> 的持久化挂载，不要删除或更换目录。</li>
       <li>在 NAS 的 Compose 项目界面删除下面这些数据库变量，保存并重新部署。不要将它们改成新库连接。</li>
@@ -437,6 +437,49 @@ onBeforeUnmount(() => {
 .migration-form {
   padding: 2px 2px 0;
 }
+html.dark-mode .database-panel {
+  color: #e8e9ef;
+  border-color: #34364c;
+  background: #1b1b31;
+  box-shadow: none;
+}
+html.dark-mode .database-title,
+html.dark-mode .overview-value,
+html.dark-mode .modal-title { color: #e8e9ef; }
+html.dark-mode .database-description,
+html.dark-mode .overview-label,
+html.dark-mode .updated-at,
+html.dark-mode .modal-subtitle { color: #a5a8bb; }
+html.dark-mode .database-overview,
+html.dark-mode .migration-progress {
+  color: #e8e9ef;
+  border-color: #34364c;
+  background: #202037;
+}
+html.dark-mode .overview-divider { background: #45475f; }
+html.dark-mode .migration-progress-detail,
+html.dark-mode .migration-history-item { color: #b8bbce; }
+html.dark-mode .migration-history-item { border-color: #34364c; }
+html.dark-mode .migration-progress :deep(.ant-progress-inner) { background: #34364c; }
+html.dark-mode .history-toggle {
+  color: #d8d9e2;
+  background: #202037;
+}
+html.dark-mode .history-toggle:hover {
+  color: #d0b7ff;
+  background: #282842;
+}
+html.dark-mode .history-toggle:focus-visible { outline: 2px solid #b197fc; }
+html.dark-mode .modal-title-icon { color: #b8d6ff; background: #253957; }
+html.dark-mode .migration-preparation-steps { color: #d8d9e2; }
+html.dark-mode .migration-environment-keys { color: #d0b7ff; background: #202037; }
+html.dark-mode .migration-alert,
+html.dark-mode .environment-database-tip {
+  border-color: #345170;
+  background: #1b2b42;
+}
+html.dark-mode .migration-alert :deep(.ant-alert-message),
+html.dark-mode .environment-database-tip :deep(.ant-alert-message) { color: #a9cfee; }
 @media (max-width: 640px) {
   .database-panel-header,
   .migration-progress-header {
@@ -458,5 +501,19 @@ onBeforeUnmount(() => {
   .migration-history-item {
     grid-template-columns: 64px 1fr;
   }
+}
+</style>
+
+<style>
+html.dark-mode :is(.database-migration-modal, .database-preparation-modal) .ant-modal-content,
+html.dark-mode :is(.database-migration-modal, .database-preparation-modal) .ant-modal-header {
+  color: #e8e9ef;
+  background: #1b1b31;
+}
+html.dark-mode :is(.database-migration-modal, .database-preparation-modal) :is(.ant-modal-header, .ant-modal-footer) {
+  border-color: #34364c;
+}
+html.dark-mode :is(.database-migration-modal, .database-preparation-modal) :is(.ant-modal-title, .ant-modal-close, .ant-form-item-label > label) {
+  color: #e8e9ef;
 }
 </style>

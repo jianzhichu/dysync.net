@@ -132,8 +132,6 @@ namespace dy.net.job
         {
             Log.Information("【job】进入执行：{JobName}", context.JobDetail.Description ?? context.JobDetail.Key.ToString());
 
-            // 获取应用配置
-            var config = douyinCommonService.GetConfig();
             // 在处理Cookie之前执行的预处理
             await BeforeProcessCookies();
 
@@ -149,7 +147,13 @@ namespace dy.net.job
             // 遍历每个有效的Cookie，执行同步
             foreach (var cookie in cookies)
             {
-                await ProcessSyncUserCookie(cookie, config, context.CancellationToken);
+                // Quartz only serializes instances of the same JobKey. Different
+                // sync jobs must also share a gate before reading video/progress state.
+                using var accountLease = await AccountSyncCoordinator.AcquireAsync(new[] { cookie.Id }, context.CancellationToken);
+                // Cookie progress may have changed while this task was waiting.
+                var current = (await GetSyncCookies()).FirstOrDefault(x => x.Id == cookie.Id);
+                if (current == null) continue;
+                await ProcessSyncUserCookie(current, douyinCommonService.GetConfig(), context.CancellationToken);
             }
         }
 
@@ -520,24 +524,38 @@ namespace dy.net.job
                         {
                             Log.Information($"[{cookie.UserName}][{VideoType.GetDesc()}]开始同步...");
                             //查询关注列表开启了同步的关注
+                            var followElapsed = System.Diagnostics.Stopwatch.StartNew();
+                            Log.Information("[{UserName}][关注]正在查询已开启作品同步且 SecUid 有效的博主", cookie.UserName);
                             var follows = await douyinFollowService.GetSyncFollows(cookie.MyUserId);
+                            Log.Information("[{UserName}][关注]查询完成，待同步博主 {Count} 个，耗时 {ElapsedMs} ms", cookie.UserName, follows?.Count ?? 0, followElapsed.ElapsedMilliseconds);
                             if (follows != null && follows.Any())
                             {
                                 for (var index = 0; index < follows.Count; index++)
                                 {
                                     var followed = follows[index];
+                                    var authorElapsed = System.Diagnostics.Stopwatch.StartNew();
+                                    Log.Information("[{UserName}][关注][{AuthorName}]开始处理博主 {Index}/{Total}，全量同步 {FullSync}",
+                                        cookie.UserName, followed.UperName, index + 1, follows.Count, followed.FullSync);
                                     int syncCount = 0; // 本次同步成功的视频数量
                                     string cursor = "0";
                                     bool hasMore = true;
                                     (syncCount, cursor, hasMore) = await GetAndSaveViedos(cookie, config, syncCount, cursor, hasMore, followed, cancellationToken: cancellationToken);
                                     await HandleSyncCompletion(cookie, syncCount, followed);
+                                    Log.Information("[{UserName}][关注][{AuthorName}]博主处理结束 {Index}/{Total}，耗时 {ElapsedMs} ms",
+                                        cookie.UserName, followed.UperName, index + 1, follows.Count, authorElapsed.ElapsedMilliseconds);
 
                                     if (index < follows.Count - 1)
                                     {
+                                        Log.Information("[{UserName}][关注]等待请求间隔后处理下一位博主", cookie.UserName);
                                         await DelayBetweenRequestsAsync(cancellationToken);
                                     }
                                 }
                             }
+                            else
+                            {
+                                Log.Information("[{UserName}][关注]没有符合条件的博主，请检查博主作品同步开关及 SecUid", cookie.UserName);
+                            }
+                            Log.Information("[{UserName}][关注]本轮账号同步结束，耗时 {ElapsedMs} ms", cookie.UserName, followElapsed.ElapsedMilliseconds);
                         }
                         else
                         {
@@ -557,23 +575,26 @@ namespace dy.net.job
                         }
                         break;
                     case VideoTypeEnum.dy_collects:
-                        if (cookie.DownCollect)
+                        if (cookie.DownCollect || cookie.UseCollectFolder)
                         {
+                            var customCompleted = true;
                             if (cookie.UseCollectFolder)
                             {
-                                var custom = new DouyinCollectCustomSyncJob(douyinCookieService, douyinHttpClientService, douyinVideoService,
+                                using var custom = new DouyinCollectCustomSyncJob(douyinCookieService, douyinHttpClientService, douyinVideoService,
                                     douyinCommonService, douyinFollowService, douyinMergeVideoService, douyinCollectCateService);
                                 // Already inside the per-account gate; do not enter it a second time.
                                 await custom.ProcessSyncUserCookie(cookie, config, cancellationToken);
-                                if (!custom.customScanCompleted)
+                                customCompleted = custom.customScanCompleted;
+                                if (!customCompleted && cookie.DownCollect)
                                 {
-                                    Log.Information("[{UserName}][默认收藏夹]自定义收藏夹尚未扫描完成或扫描失败，本轮暂缓默认收藏，下轮优先续扫自定义收藏夹", cookie.UserName);
-                                    break;
+                                    // Default records can be promoted when failed categories recover.
+                                    Log.Information("[{UserName}][默认收藏夹]自定义收藏夹尚未完成，保留断点下轮重试；本轮继续同步默认收藏，分类恢复后按收藏夹规则归档", cookie.UserName);
                                 }
                             }
+                            if (!cookie.DownCollect) break;
                             int syncCount = await SyncFavoriteCollectVideos(cookie, config, cancellationToken);
                             await HandleSyncCompletion(cookie, syncCount);
-                            if (cookie.UseCollectFolder)
+                            if (cookie.UseCollectFolder && customCompleted)
                                 await douyinCollectCateService.ResetReadyForDefaultAsync(cookie.Id);
                         }
                         else
@@ -821,7 +842,12 @@ namespace dy.net.job
                                 if (queued > 0) Log.Information("[{CategoryName}]自动创建 {Count} 个音频导出任务，保留原视频", cate.Name, queued);
                             }
                             var success = saved && !pageHadDownloadFailures;
-                            if (!success) hadFailures = true;
+                            if (!success)
+                            {
+                                hadFailures = true;
+                                Log.Information("[{UserName}][{Type}][{CategoryName}]本页处理失败，保留断点：入库成功 {Saved}，存在下载失败 {DownloadFailed}",
+                                    cookie.UserName, VideoType.GetDesc(), cate.Name, saved, pageHadDownloadFailures);
+                            }
                             return new CategoryIncrementalSync.PageResult(success, saved ? count : 0);
                         },
                         () => douyinCollectCateService.SaveSyncProgressAsync(cate), GetNextCursor,
@@ -832,7 +858,13 @@ namespace dy.net.job
                         await douyinCollectCateService.MarkReadyForDefaultAsync(cate.Id);
                 }
                 catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
-                catch (Exception ex) { hadFailures = true; Log.Warning(ex, "分类同步暂停并保留断点 {CategoryId} {CategoryName}", cate.Id, cate.Name); }
+                catch (Exception ex)
+                {
+                    hadFailures = true;
+                    Log.Information("[{UserName}][{Type}][{CategoryName}]分类同步暂停并保留断点，分类ID {CategoryId}，头部游标 {HeadCursor}，历史游标 {HistoryCursor}，原因 {Reason}",
+                        cookie.UserName, VideoType.GetDesc(), cate.Name, cate.Id, cate.SyncHeadCursor, cate.SyncHistoryCursor, ex.Message);
+                    Log.Warning(ex, "分类同步暂停并保留断点 {CategoryId} {CategoryName}", cate.Id, cate.Name);
+                }
                 customScanCompleted &= categoryComplete;
                 // Only update fairness metadata here, never persist an uncommitted progress transition.
                 await douyinCollectCateService.TouchSyncScanAsync(cate.Id);
@@ -851,7 +883,13 @@ namespace dy.net.job
                 cancellationToken.ThrowIfCancellationRequested();
 
                 // 获取视频数据
+                var pageElapsed = System.Diagnostics.Stopwatch.StartNew();
+                if (VideoType == VideoTypeEnum.dy_follows)
+                    Log.Information("[{UserName}][关注][{AuthorName}]正在请求作品列表，RequestCursor={Cursor}", cookie.UserName, followed?.UperName, cursor);
                 var data = await FetchVideoData(cookie, cursor, followed, cate);
+                if (VideoType == VideoTypeEnum.dy_follows)
+                    Log.Information("[{UserName}][关注][{AuthorName}]作品列表请求返回，耗时 {ElapsedMs} ms，ResponseNull={ResponseNull}，StatusCode={StatusCode}，VideoCount={VideoCount}，HasMore={HasMore}，Cursor={Cursor}，MaxCursor={MaxCursor}",
+                        cookie.UserName, followed?.UperName, pageElapsed.ElapsedMilliseconds, data == null, data?.StatusCode, data?.AwemeList?.Count, data?.HasMore, data?.Cursor, data?.MaxCursor);
                 if (data == null || data.AwemeList == null || !data.AwemeList.Any())
                 {
                     Serilog.Log.Information($"[{cookie.UserName}][{VideoType.GetDesc()}]-[{followed?.UperName ?? cate?.Name}] 没有发布新的视频");
@@ -871,6 +909,8 @@ namespace dy.net.job
                 hasMore = ShouldContinueSync(data, followed, config);
 
                 // 处理视频列表
+                if (VideoType == VideoTypeEnum.dy_follows)
+                    Log.Information("[{UserName}][关注][{AuthorName}]开始处理本页视频（去重、文件检查及下载）", cookie.UserName, followed?.UperName);
                 (List<DouyinVideo> videos, int syncCountx) = await ProcessVideoList(syncCount, cookie, data, config, followed, cate);
                 if (videos != null && videos.Any())
                 {
@@ -880,6 +920,8 @@ namespace dy.net.job
                 }
 
                 syncCount += syncCountx;
+                if (VideoType == VideoTypeEnum.dy_follows)
+                    Log.Information("[{UserName}][关注][{AuthorName}]本页处理结束，累计下载 {Count} 条，本页耗时 {ElapsedMs} ms", cookie.UserName, followed?.UperName, syncCount, pageElapsed.ElapsedMilliseconds);
 
                 if (IsSyncLimitReached(cookie, config, syncCount, cate, followed))
                 {
@@ -1181,7 +1223,11 @@ namespace dy.net.job
                 }
                 var graphicIntentionallyDisabled = item.Images?.Count > 0 && !config.DownImageVideo && !config.DownImage && !config.DownMp3 && !config.DownDynamicVideo;
                 if (!graphicIntentionallyDisabled && !videos.Any(x => x.AwemeId == item.AwemeId))
+                {
                     pageHadDownloadFailures = true;
+                    Log.Information("[{UserName}][{Type}][{CategoryName}]视频未能完成处理，视频ID {AwemeId}，标题 {Title}，保留当前页等待重试",
+                        cookie.UserName, VideoType.GetDesc(), cate?.Name, item.AwemeId, item.Desc);
+                }
             }
             return (videos, syncCount);
         }

@@ -651,7 +651,7 @@ const saveDrawerData = () => {
           <div class="form-item-div">
             <a-switch v-model:checked="form.useCollectFolder" :checked-value="true" :un-checked-value="false" size="default" />
             <a-form-item-rest v-if="form.useCollectFolder">
-              <a-input v-model:value="form.savePath" :disabled="form.useCollectFolder&&form.downCollect" placeholder="" class="form-item-div-input" />
+              <a-input v-model:value="form.savePath" :readonly="form.useCollectFolder&&form.downCollect" placeholder="" class="form-item-div-input" />
               <a-button @click="openCollectFolderSetModal" shape="circle" type="dashed" style="margin-left:5px;" v-if="form.useCollectFolder" :disabled="form._isNew || formLoading" title="配置收藏夹（需先保存账号）">
                 <star-outlined />
               </a-button>
@@ -909,8 +909,8 @@ const saveDrawerData = () => {
 }
 
 :deep(.ant-input-disabled) {
-  background-color: #f5f5f5 !important;
-  color: #666 !important;
+  background-color: #f5f5f5;
+  color: #666;
 }
 
 .alert-wrapper {
@@ -1593,6 +1593,68 @@ const saveDrawerData = () => {
 </style>
 
 <style lang="less">
+/* The account form now lives in the page, outside the legacy .full-modal. */
+html.dark-mode .account-tabs-page {
+  .account-config-panel {
+    color: #e8e9ef;
+    border-color: #34364c;
+    background: #1b1b31;
+  }
+
+  .account-panel-heading,
+  .account-form-actions {
+    border-color: #34364c;
+  }
+
+  .account-status { color: #a5a8bb; }
+
+  .account-config-form {
+    .ant-form-item-label > label { color: #e8e9ef; }
+
+    .form-item-div {
+      border-color: #34364c !important;
+      background: #202037 !important;
+    }
+
+    .ant-input,
+    .ant-input-affix-wrapper {
+      color: #e8e9ef;
+      border-color: #45475f;
+      background: #202037;
+    }
+
+    .ant-input::placeholder { color: #a0a3b7; }
+
+    .ant-input[disabled],
+    .ant-input-disabled {
+      color: #a5a8bb;
+      border-color: #34364c;
+      background: #18182c;
+    }
+
+    .ant-switch:not(.ant-switch-checked) { background: #51536b; }
+    .ant-switch-handle::before { background: #fff; }
+
+    .ant-alert-info {
+      border-color: #345170;
+      background: #1b2b42;
+
+      .ant-alert-message,
+      .ant-alert-description,
+      .ant-alert-icon { color: #a9cfee; }
+    }
+
+    .ant-alert-error {
+      border-color: #693844;
+      background: #352330;
+
+      .ant-alert-message,
+      .ant-alert-description,
+      .ant-alert-icon { color: #f0a5a8; }
+    }
+  }
+}
+
 .full-modal {
   .ant-modal {
     max-width: 100%;

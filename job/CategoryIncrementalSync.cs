@@ -45,11 +45,11 @@ public static class CategoryIncrementalSync
             token.ThrowIfCancellationRequested();
             var cursor = string.IsNullOrWhiteSpace(category.SyncHeadCursor) ? "0" : category.SyncHeadCursor;
             var data = await fetch(cursor);
-            Validate(data);
+            Validate(data, cursor);
             var next = nextCursor(data);
             var hasMore = data.HasMore == 1;
             if (hasMore && (string.IsNullOrWhiteSpace(next) || next == cursor))
-                throw new InvalidOperationException("分类接口游标未前进，保留进度等待重试");
+                throw new InvalidOperationException($"分类接口游标未前进，保留进度等待重试；{ResponseDetails(data, cursor)}，NextCursor={next ?? "null"}");
             var first = data.AwemeList.FirstOrDefault(x => !string.IsNullOrWhiteSpace(x.AwemeId))?.AwemeId;
             var boundaryIndex = initialized ? data.AwemeList.FindIndex(x => x.AwemeId == category.SyncBoundaryAwemeId) : -1;
             var pending = category.SyncPendingBoundaryAwemeId ?? first;
@@ -84,10 +84,10 @@ public static class CategoryIncrementalSync
             await delay();
             var cursor = category.SyncHistoryCursor;
             var data = await fetch(cursor);
-            Validate(data);
+            Validate(data, cursor);
             var next = nextCursor(data);
             if (data.HasMore == 1 && (string.IsNullOrWhiteSpace(next) || next == cursor))
-                throw new InvalidOperationException("分类历史接口游标未前进，保留进度等待重试");
+                throw new InvalidOperationException($"分类历史接口游标未前进，保留进度等待重试；{ResponseDetails(data, cursor)}，NextCursor={next ?? "null"}");
             var result = await process(data);
             budget.AddDownloads(result.Downloaded);
             downloaded += result.Downloaded;
@@ -114,10 +114,10 @@ public static class CategoryIncrementalSync
             firstPage = false;
             var cursor = category.SyncHistoryCursor ?? "0";
             var data = await fetch(cursor);
-            Validate(data);
+            Validate(data, cursor);
             var next = nextCursor(data);
             if (data.HasMore == 1 && (string.IsNullOrWhiteSpace(next) || next == cursor))
-                throw new InvalidOperationException("分类接口游标未前进，保留进度等待重试");
+                throw new InvalidOperationException($"分类接口游标未前进，保留进度等待重试；{ResponseDetails(data, cursor)}，NextCursor={next ?? "null"}");
             var result = await process(data);
             budget.AddDownloads(result.Downloaded);
             downloaded += result.Downloaded;
@@ -130,9 +130,12 @@ public static class CategoryIncrementalSync
         reportCompletion?.Invoke(completed);
         return downloaded;
     }
-    private static void Validate(DouyinVideoInfoResponse data)
+    private static string ResponseDetails(DouyinVideoInfoResponse data, string requestCursor)
+        => $"RequestCursor={requestCursor ?? "null"}，ResponseNull={data == null}，StatusCode={data?.StatusCode.ToString() ?? "null"}，VideoCount={data?.AwemeList?.Count.ToString() ?? "null"}，HasMore={data?.HasMore.ToString() ?? "null"}，Cursor={data?.Cursor ?? "null"}，MaxCursor={data?.MaxCursor ?? "null"}";
+
+    private static void Validate(DouyinVideoInfoResponse data, string requestCursor)
     {
         if (data == null || data.StatusCode != 0 || data.AwemeList == null || (data.AwemeList.Count == 0 && data.HasMore == 1))
-            throw new InvalidOperationException("分类接口响应异常，保留进度等待重试");
+            throw new InvalidOperationException($"分类接口响应异常，保留进度等待重试；{ResponseDetails(data, requestCursor)}");
     }
 }

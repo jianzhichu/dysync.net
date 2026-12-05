@@ -14,16 +14,6 @@ namespace dy.net.job
         }
         protected override VideoTypeEnum VideoType => VideoTypeEnum.dy_collects;
 
-        protected override async Task BeforeProcessCookies()
-        {
-            var now = DateTime.Now;
-            if (now.Hour == 1 && now.Minute < 30)
-            {
-                LogFileCleaner.CleanOldLogFiles(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "logs"), 10);
-                await Task.Delay(200);
-            }
-        }
-
 
         protected override string GetAuthorAvatarBasePath(DouyinCookie cookie)
         {

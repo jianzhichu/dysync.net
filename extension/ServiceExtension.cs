@@ -643,12 +643,16 @@ namespace dy.net.extension
                     .WriteTo.File(
                         $"logs/log-debug-{dateFile}.txt",
                         rollingInterval: RollingInterval.Day,
+                        retainedFileCountLimit: null,
+                        retainedFileTimeLimit: TimeSpan.FromDays(10),
                         outputTemplate: "{Timestamp:yyyy-MM-dd HH:mm:ss.fff zzz} [{Level:u3}] {Message:lj}{NewLine}{Exception}"))
                 .WriteTo.Logger(configure => configure
                     .Filter.ByIncludingOnly(e => e.Level == LogEventLevel.Information)
                     .WriteTo.File(
                         $"logs/log-info-{dateFile}.txt",
                         rollingInterval: RollingInterval.Day,
+                        retainedFileCountLimit: null,
+                        retainedFileTimeLimit: TimeSpan.FromDays(10),
                         outputTemplate: "{Timestamp:yyyy-MM-dd HH:mm:ss.fff zzz} [{Level:u3}] {Message:lj}{NewLine}{Exception}"))
                 //.WriteTo.Logger(configure => configure
                 //    .Filter.ByIncludingOnly(e => e.Level == LogEventLevel.Information)
@@ -661,6 +665,8 @@ namespace dy.net.extension
                     .WriteTo.File(
                         $"logs/log-error-{dateFile}.txt",
                         rollingInterval: RollingInterval.Day,
+                        retainedFileCountLimit: null,
+                        retainedFileTimeLimit: TimeSpan.FromDays(10),
                         outputTemplate: "{Timestamp:yyyy-MM-dd HH:mm:ss.fff zzz} [{Level:u3}] {Message:lj}{NewLine}{Exception}"))
                 //.WriteTo.File(
                 //    $"logs/log-total-{dateFile}.txt",
