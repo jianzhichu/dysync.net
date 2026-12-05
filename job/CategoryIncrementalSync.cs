@@ -131,7 +131,9 @@ public static class CategoryIncrementalSync
         return downloaded;
     }
     private static string ResponseDetails(DouyinVideoInfoResponse data, string requestCursor)
-        => $"RequestCursor={requestCursor ?? "null"}，ResponseNull={data == null}，StatusCode={data?.StatusCode.ToString() ?? "null"}，VideoCount={data?.AwemeList?.Count.ToString() ?? "null"}，HasMore={data?.HasMore.ToString() ?? "null"}，Cursor={data?.Cursor ?? "null"}，MaxCursor={data?.MaxCursor ?? "null"}";
+        => data == null
+            ? $"RequestCursor={requestCursor ?? "null"}，接口响应为空"
+            : $"RequestCursor={requestCursor ?? "null"}，StatusCode={data.StatusCode}，VideoCount={data.AwemeList?.Count.ToString() ?? "null"}，HasMore={data.HasMore}，Cursor={data.Cursor ?? "null"}，MaxCursor={data.MaxCursor ?? "null"}";
 
     private static void Validate(DouyinVideoInfoResponse data, string requestCursor)
     {

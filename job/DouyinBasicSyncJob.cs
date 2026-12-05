@@ -888,8 +888,14 @@ namespace dy.net.job
                     Log.Information("[{UserName}][关注][{AuthorName}]正在请求作品列表，RequestCursor={Cursor}", cookie.UserName, followed?.UperName, cursor);
                 var data = await FetchVideoData(cookie, cursor, followed, cate);
                 if (VideoType == VideoTypeEnum.dy_follows)
-                    Log.Information("[{UserName}][关注][{AuthorName}]作品列表请求返回，耗时 {ElapsedMs} ms，ResponseNull={ResponseNull}，StatusCode={StatusCode}，VideoCount={VideoCount}，HasMore={HasMore}，Cursor={Cursor}，MaxCursor={MaxCursor}",
-                        cookie.UserName, followed?.UperName, pageElapsed.ElapsedMilliseconds, data == null, data?.StatusCode, data?.AwemeList?.Count, data?.HasMore, data?.Cursor, data?.MaxCursor);
+                {
+                    if (data == null)
+                        Log.Information("[{UserName}][关注][{AuthorName}]作品列表请求返回，耗时 {ElapsedMs} ms，接口响应为空",
+                            cookie.UserName, followed?.UperName, pageElapsed.ElapsedMilliseconds);
+                    else
+                        Log.Information("[{UserName}][关注][{AuthorName}]作品列表请求返回，耗时 {ElapsedMs} ms，StatusCode={StatusCode}，VideoCount={VideoCount}，HasMore={HasMore}，Cursor={Cursor}，MaxCursor={MaxCursor}",
+                            cookie.UserName, followed?.UperName, pageElapsed.ElapsedMilliseconds, data.StatusCode, data.AwemeList?.Count, data.HasMore, data.Cursor, data.MaxCursor);
+                }
                 if (data == null || data.AwemeList == null || !data.AwemeList.Any())
                 {
                     Serilog.Log.Information($"[{cookie.UserName}][{VideoType.GetDesc()}]-[{followed?.UperName ?? cate?.Name}] 没有发布新的视频");
