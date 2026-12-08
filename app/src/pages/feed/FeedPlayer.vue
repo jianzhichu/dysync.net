@@ -362,7 +362,7 @@ onBeforeUnmount(() => {
             />
             <div v-else class="feed-error">
               <strong>这条视频播放不了</strong>
-              <span>文件可能已被移动或删除，可以在「同步记录」里重新下载。</span>
+              <span>请检查文件路径、应用读取权限或视频格式，也可在「同步记录」中尝试播放。</span>
             </div>
           </template>
 

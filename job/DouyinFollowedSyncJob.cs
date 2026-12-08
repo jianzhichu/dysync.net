@@ -53,6 +53,15 @@ namespace dy.net.job
                 : DouyinFileNameHelper.SanitizeLinuxFileName(rawAuthorName, "", true);
             // 2. 确定最终文件夹路径（遵循原有优先级：followed.SavePath > authorName > 基础路径）
             var targetFolderName = !string.IsNullOrWhiteSpace(followed?.SavePath) ? followed.SavePath : authorName;
+            try
+            {
+                // 自定义文件夹名只能是单级名称，不能借 ../ 跳出账号保存根目录。
+                targetFolderName = UserPathGuard.ValidateFileName(targetFolderName, "保存文件夹");
+            }
+            catch (UserPathException)
+            {
+                targetFolderName = authorName;
+            }
             var rootFolder = Path.Combine(GetStorageBasePath(cookie, config), targetFolderName);
 
             if (!Directory.Exists(rootFolder)) Directory.CreateDirectory(rootFolder);

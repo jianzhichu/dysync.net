@@ -1,5 +1,6 @@
 using dy.net.model.entity;
 using dy.net.model.dto;
+using dy.net.utils;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using SqlSugar;
@@ -71,6 +72,59 @@ public sealed class ConfigurationBackupService
         else await db.Insertable(value).ExecuteCommandAsync();
     }
 
+    /// <summary>导入的配置同样包含用户可提交的路径，写入数据库前必须校验。</summary>
+    private static void ValidateUserPaths(AppConfig config)
+    {
+        if (config == null) return;
+
+        try
+        {
+            config.StorageExpansionRoots = UserPathGuard.NormalizeStorageExpansionRoots(config.StorageExpansionRoots);
+
+            if (UserPathGuard.IsFnos && !string.IsNullOrWhiteSpace(config.AudioExportPath))
+            {
+                config.AudioExportPath = UserPathGuard.ValidateDirectory(
+                    config.AudioExportPath, "音频导出路径", mustExist: false);
+            }
+        }
+        catch (UserPathException ex)
+        {
+            throw new InvalidOperationException(ex.Message);
+        }
+    }
+
+    private static void ValidateUserPaths(DouyinCookie cookie)
+    {
+        if (cookie == null || !UserPathGuard.IsFnos) return;
+
+        try
+        {
+            cookie.SavePath = ValidateOptionalDirectory(cookie.SavePath, "收藏存储路径");
+            cookie.FavSavePath = ValidateOptionalDirectory(cookie.FavSavePath, "喜欢视频存储路径");
+            cookie.UpSavePath = ValidateOptionalDirectory(cookie.UpSavePath, "上传视频存储路径");
+            cookie.MixPath = ValidateOptionalDirectory(cookie.MixPath, "合集存储路径");
+            cookie.SeriesPath = ValidateOptionalDirectory(cookie.SeriesPath, "短剧存储路径");
+        }
+        catch (UserPathException ex)
+        {
+            throw new InvalidOperationException(ex.Message);
+        }
+    }
+
+    private static string ValidateOptionalDirectory(string path, string label)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return path;
+        return UserPathGuard.ValidateDirectory(path, label, mustExist: false);
+    }
+
+    /// <summary>只拦截路径分隔符和 . / ..，兼容历史备份里的普通文件夹名（含空格、短横线等）。</summary>
+    private static bool IsSingleFolderName(string name)
+        => name != "."
+           && name != ".."
+           && name.IndexOf('\0') < 0
+           && name.IndexOf('/') < 0
+           && name.IndexOf('\\') < 0;
+
     public async Task ImportAsync(JsonElement data)
     {
         Require(data.ValueKind == JsonValueKind.Object, "备份必须是 JSON 对象");
@@ -93,6 +147,7 @@ public sealed class ConfigurationBackupService
                 Merge(merged, settings, "Id", "IsFirstRunning");
                 Require(merged.Cron >= 15, "同步周期不能少于 15 分钟");
                 Require(merged.BatchCount is >= 1 and <= 40, "单次同步数量必须在 1–40 之间");
+                ValidateUserPaths(merged);
                 await Save(merged, current != null);
             }
             var accountMap = new Dictionary<string, string>();
@@ -108,6 +163,7 @@ public sealed class ConfigurationBackupService
                 Require(existing == null || string.IsNullOrWhiteSpace(userId) || string.IsNullOrWhiteSpace(existing.MyUserId) || existing.MyUserId == userId, "账号 Id 与现有账号冲突");
                 var account = existing ?? new DouyinCookie { Id = id };
                 Merge(account, row, "Id");
+                ValidateUserPaths(account);
                 await Save(account, existing != null);
                 if (existing == null) accounts.Add(account);
                 accountMap.Add(id, account.Id);
@@ -121,6 +177,8 @@ public sealed class ConfigurationBackupService
                 var followed = existing ?? new DouyinFollowed { Id = Guid.NewGuid().ToString("N") };
                 Merge(followed, row, "Id", "LastSyncTime");
                 Require(!string.IsNullOrWhiteSpace(followed.UperName), "关注记录缺少博主名称");
+                Require(string.IsNullOrWhiteSpace(followed.SavePath) || IsSingleFolderName(followed.SavePath),
+                    "关注记录的保存文件夹名称无效");
                 await Save(followed, existing != null);
             }
             foreach (var row in categories)

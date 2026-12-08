@@ -27,7 +27,19 @@ namespace dy.net.utils
             try
             {
                 if (video.OnlyImgOrOnlyMp3) return;//图片，音频不刮削
-                string videoDirectory = Path.GetDirectoryName(video.VideoSavePath); // 视频所在目录
+
+                string videoDirectory;
+                try
+                {
+                    videoDirectory = UserPathGuard.ValidateDirectory(
+                        Path.GetDirectoryName(video.VideoSavePath), "视频目录", mustExist: true);
+                }
+                catch (UserPathException ex)
+                {
+                    Serilog.Log.Warning("跳过不在授权目录内的 NFO 生成：{Reason}", ex.Message);
+                    return;
+                }
+
                 string videoFileNameWithoutExt = Path.GetFileNameWithoutExtension(video.VideoSavePath); // 无扩展名的文件名
                 var coverFileName = Path.GetFileName(video.VideoCoverSavePath);
                 string nfoFullPath = Path.Combine(videoDirectory, $"{videoFileNameWithoutExt}.nfo"); // NFO文件完整路径
@@ -39,9 +51,19 @@ namespace dy.net.utils
                     {
                         //说明是视频
                         //复制作者头像到当前目录 并改名为跟nfo里面的作者相同的名字
-                        if (File.Exists(video.AuthorAvatar))
+                        string safeAvatar = null;
+                        try
                         {
-                            var fileExt = Path.GetExtension(video.AuthorAvatar);
+                            safeAvatar = UserPathGuard.ValidateFile(video.AuthorAvatar, "作者头像路径");
+                        }
+                        catch (UserPathException ex)
+                        {
+                            Serilog.Log.Warning("跳过不安全的作者头像复制：{Reason}", ex.Message);
+                        }
+
+                        if (safeAvatar != null)
+                        {
+                            var fileExt = Path.GetExtension(safeAvatar);
                             var actorsDir = Path.Combine(videoDirectory, ".actors");
                             if (!Directory.Exists(actorsDir))
                             {
@@ -51,7 +73,7 @@ namespace dy.net.utils
 
                             if (!File.Exists(nfoActorFullPath))
                             {
-                                File.Copy(video.AuthorAvatar, nfoActorFullPath, overwrite: true);
+                                File.Copy(safeAvatar, nfoActorFullPath, overwrite: true);
                                 //File.Delete(video.AuthorAvatar);
                             }
                         }

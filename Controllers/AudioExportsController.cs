@@ -33,7 +33,19 @@ public class AudioExportsController : ControllerBase
         if (format != "m4a" && format != "mp3") return ApiResult.Fail("请选择 M4A 或 MP3 格式");
         if (string.IsNullOrWhiteSpace(request.VideoId)) return ApiResult.Fail("请选择视频");
         var video = await db.Queryable<DouyinVideo>().InSingleAsync(request.VideoId);
-        if (video == null || !System.IO.File.Exists(video.VideoSavePath)) return ApiResult.Fail("本地视频不存在，请先完成同步");
+        if (video == null) return ApiResult.Fail("本地视频不存在，请先完成同步");
+
+        string videoPath;
+        try
+        {
+            videoPath = UserPathGuard.ValidateFile(video.VideoSavePath, "视频保存路径");
+        }
+        catch (UserPathException ex)
+        {
+            return ApiResult.Fail(ex.Message);
+        }
+
+        if (!System.IO.File.Exists(videoPath)) return ApiResult.Fail("本地视频不存在，请先完成同步");
         await CreateGate.WaitAsync();
         try
         {
@@ -53,12 +65,12 @@ public class AudioExportsController : ControllerBase
             {
                 Id = previous?.Id ?? Guid.NewGuid().ToString("N"), VideoId = video.Id, VideoTitle = video.VideoTitle, Author = video.Author,
                 PreviousOutputPath = previous == null ? null : previous.PreviousOutputPath ?? worker.GetOutputPath(previous),
-                Format = format, FileName = AudioExportFileName.Create(request.FileName, video.VideoSavePath, video.VideoTitle, format), Status = "queued", CreatedAt = DateTime.Now
+                Format = format, FileName = AudioExportFileName.Create(request.FileName, videoPath, video.VideoTitle, format), Status = "queued", CreatedAt = DateTime.Now
             };
             var config = worker.IsFpk ? await db.Queryable<AppConfig>().FirstAsync() : null;
             try { task.OutputPath = worker.ResolveOutputPath(task, config?.AudioExportPath); }
             catch (Exception ex) when (ex is ArgumentException || ex is InvalidOperationException || ex is NotSupportedException)
-            { return ApiResult.Fail("音频导出路径无效，请填写有效的绝对路径或检查默认导出目录"); }
+            { return ApiResult.Fail(ex.Message); }
             if (previous == null) await db.Insertable(task).ExecuteCommandAsync();
             else await db.Updateable(task).ExecuteCommandAsync();
             return ApiResult.Success(task);
@@ -102,11 +114,21 @@ public class AudioExportsController : ControllerBase
     {
         var task = await db.Queryable<AudioExport>().InSingleAsync(id);
         if (task == null || task.Status != "completed") return NotFound("音频尚未导出成功");
-        var path = worker.GetOutputPath(task);
+
+        string path;
+        try
+        {
+            path = UserPathGuard.ValidateFile(worker.GetOutputPath(task), "音频导出路径");
+        }
+        catch (UserPathException)
+        {
+            return NotFound("音频文件已不存在");
+        }
+
         if (!System.IO.File.Exists(path)) return NotFound("音频文件已不存在");
         var name = string.Concat((task.VideoTitle ?? "音频").Take(100).Select(c =>
             char.IsControl(c) || "<>:\"/\\|?*".Contains(c) ? '_' : c));
-        return PhysicalFile(Path.GetFullPath(path), task.Format == "mp3" ? "audio/mpeg" : "audio/mp4", task.FileName ?? (name + "." + task.Format), true);
+        return PhysicalFile(path, task.Format == "mp3" ? "audio/mpeg" : "audio/mp4", task.FileName ?? (name + "." + task.Format), true);
     }
 }
 

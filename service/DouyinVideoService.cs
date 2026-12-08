@@ -458,15 +458,18 @@ namespace dy.net.service
                 {
                     try
                     {
-                        if (File.Exists(video.path))
+                        // 数据库中的路径可能来自升级前的旧配置，删除前必须重新校验。
+                        var safePath = UserPathGuard.ValidateFile(video.path, "视频保存路径", mustExist: false);
+
+                        if (File.Exists(safePath))
                         {
-                            File.Delete(video.path); // 异步删除，提升并发性能
-                            Serilog.Log.Information("视频文件删除成功：Path={0}", video.path);
+                            File.Delete(safePath);
+                            Serilog.Log.Information("视频文件删除成功：Path={0}", safePath);
 
                             if (!video.onlyImgOrMp3)//如果是纯图片或纯音频文件，则不删除所在文件夹
                             {
                                 //检查这个路径所在文件夹是否还有其他视频文件，如果没有则删除这个文件夹
-                                var dir = Path.GetDirectoryName(video.path);
+                                var dir = Path.GetDirectoryName(safePath);
 
                                 if (!string.IsNullOrWhiteSpace(dir) &&
                                    Directory.Exists(dir) &&
@@ -486,9 +489,17 @@ namespace dy.net.service
                             Serilog.Log.Error("视频文件不存在，跳过删除：Path={0}", video);
                         }
                     }
+                    catch (UserPathException ex)
+                    {
+                        Serilog.Log.Warning("跳过不在授权目录内的视频文件删除：{Reason}", ex.Message);
+                    }
                     catch (IOException ex)
                     {
                         Serilog.Log.Error(ex, "视频文件删除失败：Path={0}", video);
+                    }
+                    catch (UnauthorizedAccessException ex)
+                    {
+                        Serilog.Log.Error(ex, "没有权限删除视频文件：Path={0}", video);
                     }
                 }
 
@@ -706,7 +717,17 @@ namespace dy.net.service
                 try
                 {
                     // 2. 标准化路径 + 拆分路径层级（核心：精准定位Tag1和其下一级文件夹）
-                    string oldVideoPath = item.VideoSavePath;
+                    string oldVideoPath;
+                    try
+                    {
+                        oldVideoPath = UserPathGuard.ValidateFile(
+                            item.VideoSavePath, "视频保存路径", mustExist: false);
+                    }
+                    catch (UserPathException ex)
+                    {
+                        Log.Warning("跳过不安全的旧目录整理：{Reason}", ex.Message);
+                        continue;
+                    }
                     // 统一分隔符为/，方便拆分层级
                     string standardPath = oldVideoPath.Replace('\\', '/').Trim('/');
                     string[] pathSegments = standardPath.Split('/'); // 拆分结果：["app","collect","校园教育","期末复习xxx","文件.mp4"]
@@ -739,6 +760,20 @@ namespace dy.net.service
                     string authorNextLevelFolderFull = Path.GetFullPath(
                         Path.Combine(authorRootFolderFull, tag1NextLevelFolderName)
                     );
+
+                    try
+                    {
+                        // Tag1 和 Author 来自抖音数据，拼接后必须确认仍在应用授权目录内。
+                        tag1RootFolderFull = UserPathGuard.ValidateDirectory(
+                            tag1RootFolderFull, "Tag1目录", mustExist: false);
+                        authorNextLevelFolderFull = UserPathGuard.ValidateDirectory(
+                            authorNextLevelFolderFull, "目标目录", mustExist: false);
+                    }
+                    catch (UserPathException ex)
+                    {
+                        Log.Warning("跳过不安全的旧目录整理：{Reason}", ex.Message);
+                        continue;
+                    }
 
                     // 2.4 防重复处理（Tag1下一级文件夹已处理则跳过）
                     string folderPairKey = $"{tag1NextLevelFolderFull}|{authorNextLevelFolderFull}";

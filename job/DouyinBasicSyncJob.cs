@@ -229,6 +229,21 @@ namespace dy.net.job
 
         protected string GetStorageBasePath(DouyinCookie cookie, AppConfig config)
         {
+            var path = ResolveStorageBasePath(cookie, config);
+            try
+            {
+                // 保存路径来自账号配置，下载前统一规范化并校验授权目录。
+                return UserPathGuard.ValidateDirectory(path, "同步保存路径", mustExist: false);
+            }
+            catch (UserPathException ex)
+            {
+                Log.Error("同步保存路径不可用，已跳过本次下载：{Path}，{Reason}", path, ex.Message);
+                throw;
+            }
+        }
+
+        private string ResolveStorageBasePath(DouyinCookie cookie, AppConfig config)
+        {
             var activeIndex = GetActiveStorageRootIndex(config);
             if (activeIndex <= 0)
             {
@@ -270,18 +285,33 @@ namespace dy.net.job
 
         private static List<string> ParseStorageExpansionRoots(string json)
         {
+            List<string> roots;
             try
             {
-                return (JsonConvert.DeserializeObject<List<string>>(json ?? "[]") ?? new List<string>())
+                roots = (JsonConvert.DeserializeObject<List<string>>(json ?? "[]") ?? new List<string>())
                     .Where(x => !string.IsNullOrWhiteSpace(x))
-                    .Select(Path.GetFullPath)
-                    .Distinct(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal)
                     .ToList();
             }
             catch
             {
                 return new List<string>();
             }
+
+            if (UserPathGuard.IsFnos)
+            {
+                // 扩展存储根目录也来自用户输入，飞牛环境下必须位于授权目录内。
+                return UserPathGuard.FilterStorageExpansionRoots(roots);
+            }
+
+            return roots
+                .Select(x =>
+                {
+                    try { return Path.GetFullPath(x); }
+                    catch { return null; }
+                })
+                .Where(x => x != null)
+                .Distinct(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal)
+                .ToList();
         }
 
         private async Task<bool> EnsureStorageCapacityAsync(DouyinCookie cookie, AppConfig config)
@@ -1250,8 +1280,16 @@ namespace dy.net.job
                 return;
             }
 
-            string videoPath =
-                Path.GetFullPath(video.VideoSavePath);
+            string videoPath;
+            try
+            {
+                videoPath = UserPathGuard.ValidateFile(video.VideoSavePath, "视频保存路径", mustExist: false);
+            }
+            catch (UserPathException ex)
+            {
+                Log.Warning("跳过不安全的旧视频文件删除：{Reason}", ex.Message);
+                return;
+            }
 
             if (File.Exists(videoPath))
             {
@@ -1278,7 +1316,15 @@ namespace dy.net.job
                         video.VideoCoverSavePath) &&
                     File.Exists(video.VideoCoverSavePath))
                 {
-                    File.Delete(video.VideoCoverSavePath);
+                    try
+                    {
+                        File.Delete(UserPathGuard.ValidateFile(
+                            video.VideoCoverSavePath, "封面路径", mustExist: false));
+                    }
+                    catch (UserPathException ex)
+                    {
+                        Log.Warning("跳过不安全的封面文件删除：{Reason}", ex.Message);
+                    }
                 }
             }
 
@@ -1921,11 +1967,12 @@ namespace dy.net.job
                 {
                     try
                     {
-                        if (!string.IsNullOrWhiteSpace(video.VideoSavePath) && File.Exists(video.VideoSavePath))
+                        var safePath = UserPathGuard.ValidateFile(video.VideoSavePath, "视频保存路径", mustExist: false);
+                        if (File.Exists(safePath))
                         {
-                            File.Delete(video.VideoSavePath);
+                            File.Delete(safePath);
                         }
-                        string directory = Path.GetDirectoryName(video.VideoSavePath);
+                        string directory = Path.GetDirectoryName(safePath);
                         if (!string.IsNullOrWhiteSpace(directory) && Directory.Exists(directory) && Directory.GetFileSystemEntries(directory).Length == 0)
                         {
                             Directory.Delete(directory);

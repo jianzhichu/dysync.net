@@ -1,5 +1,6 @@
 using dy.net.model.dto;
 using dy.net.service;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using System.Text;
 
@@ -7,6 +8,7 @@ namespace dy.net.Controllers
 {
     [Route("api/[controller]/[action]")]
     [ApiController]
+    [Authorize]
     public class LogsController : ControllerBase
     {
         // JSON 日志接口保持兼容，但最多缓冲最后 4 MiB，避免大日志产生无界字符串分配。

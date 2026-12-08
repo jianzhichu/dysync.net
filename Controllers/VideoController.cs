@@ -9,6 +9,7 @@ namespace dy.net.Controllers
 {
     [Route("api/[controller]")]
     [ApiController]
+    [Authorize]
     public class VideoController : ControllerBase
     {
         private readonly DouyinVideoService douyinVideoService;
@@ -178,10 +179,19 @@ namespace dy.net.Controllers
 
         private IActionResult LocalImageOrRedirect(string localPath, string remoteUrl)
         {
-            if (localPath != null)
+            if (!string.IsNullOrWhiteSpace(localPath))
             {
-                Response.Headers["Cache-Control"] = "private, max-age=86400";
-                return PhysicalFile(Path.GetFullPath(localPath), GetImageContentType(localPath));
+                try
+                {
+                    // 数据库里的路径同样来自用户配置，返回文件前必须重新校验。
+                    var safePath = UserPathGuard.ValidateFile(localPath, "封面路径");
+                    Response.Headers["Cache-Control"] = "private, max-age=86400";
+                    return PhysicalFile(safePath, GetImageContentType(safePath));
+                }
+                catch (UserPathException)
+                {
+                    // 本地封面不可用时回退到远端地址。
+                }
             }
 
             if (Uri.TryCreate(remoteUrl, UriKind.Absolute, out var uri)
@@ -319,21 +329,15 @@ namespace dy.net.Controllers
                 return ApiResult.Fail("视频信息不能为空");
             }
 
-            // 1. 获取完整物理路径并校验
-            string videoFullPath = video.VideoSavePath;
-            if (string.IsNullOrWhiteSpace(videoFullPath))
-            {
-                return ApiResult.Fail("视频保存路径不能为空");
-            }
-
-            // 安全校验：防止路径遍历攻击
+            // 1. 校验并获取完整物理路径
+            string videoFullPath;
             try
             {
-                videoFullPath = Path.GetFullPath(videoFullPath);
+                videoFullPath = UserPathGuard.ValidateFile(video.VideoSavePath, "视频保存路径");
             }
-            catch
+            catch (UserPathException ex)
             {
-                return ApiResult.Fail("视频路径格式非法");
+                return ApiResult.Fail(ex.Message);
             }
 
             // 2. 验证文件是否存在
@@ -357,11 +361,11 @@ namespace dy.net.Controllers
                 string contentType = GetContentType(videoFullPath);
 
                 // 4. 处理分片请求（Range）
-                if (Request.Headers.ContainsKey("Range"))
-                {
-                    return await HandleRangeRequestAsync(videoFullPath, fileSize, contentType);
-                }
-                else
+                //if (Request.Headers.ContainsKey("Range"))
+                //{
+                //    return await HandleRangeRequestAsync(videoFullPath, fileSize, contentType);
+                //}
+                //else
                 {
                     // 完整文件请求（启用分片处理，兼容前端断点续传）
                     return PhysicalFile(videoFullPath, contentType, enableRangeProcessing: true);
