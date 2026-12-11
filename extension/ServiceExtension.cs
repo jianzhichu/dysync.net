@@ -465,6 +465,8 @@ namespace dy.net.extension
             var targetTypes = assembly.GetTypes()
                 .Where(type =>
                     type.IsClass &&
+                    // 嵌套类型是服务内部的数据或实现细节，不参与自动注册。
+                    !type.IsNested &&
                     !type.IsAbstract &&
                     !type.IsGenericTypeDefinition &&
                     // 尊重显式注册，避免把带运行时构造参数的服务再次注册为 Transient。

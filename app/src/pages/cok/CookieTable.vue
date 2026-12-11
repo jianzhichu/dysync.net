@@ -390,7 +390,7 @@ function changeCollectPage(page: number, pageSize: number) {
 }
 const drawerPagination = reactive({
   current: 1,
-  pageSize: 10,
+  pageSize: 13,
   total: 0,
   loading: false,
   hasMore: true,
@@ -433,7 +433,7 @@ const openCommonDrawer = () => {
   drawerDataList.value = [];
   drawerPagination.loading = false;
   drawerPagination.current = 1;
-  drawerPagination.pageSize = 10;
+  drawerPagination.pageSize = drawerType.value === 'collect' ? 13 : 10;
   drawerPagination.total = 0;
   drawerPagination.hasMore = true;
   showDrawer.value = true;
@@ -758,7 +758,7 @@ const saveDrawerData = () => {
     <a-textarea class="cookie-preview" :value="pendingQrResult?.cookie || ''" :rows="8" readonly />
   </a-modal>
 
-  <a-drawer :title="getDrawerTypeName()+'配置'" v-model:visible="showDrawer" placement="right" :width="drawerType === 'collect' ? 'min(100vw, 666px)' : '800px'" :z-index="10010" :mask-z-index="10009" @close="closeDrawer" class="common-drawer" :class="{ 'collect-list-drawer': drawerType === 'collect' }">
+  <a-drawer :title="getDrawerTypeName()+'配置'" v-model:visible="showDrawer" placement="right" :width="drawerType === 'collect' ? 'min(100vw, 666px)' : '50vw'" :z-index="10010" :mask-z-index="10009" @close="closeDrawer" class="common-drawer" :class="{ 'collect-list-drawer': drawerType === 'collect' }">
     <template #extra>
       <a-button type="primary" :loading="drawerPagination.loading" @click="saveDrawerData" class="drawer-save-btn">
         <template #icon>
@@ -770,7 +770,7 @@ const saveDrawerData = () => {
 
     <template v-if="drawerType === 'collect'" #footer>
       <div class="collect-folder-pagination">
-        <a-pagination :current="drawerPagination.current" :page-size="drawerPagination.pageSize" :total="drawerPagination.total" :disabled="drawerPagination.loading" :page-size-options="['10', '20', '50', '100']" show-size-changer :show-total="(total) => `共 ${total} 条`" @change="changeCollectPage" />
+        <a-pagination :current="drawerPagination.current" :page-size="drawerPagination.pageSize" :total="drawerPagination.total" :disabled="drawerPagination.loading" :page-size-options="['13', '20', '50', '100']" show-size-changer :show-total="(total) => `共 ${total} 条`" @change="changeCollectPage" />
       </div>
     </template>
     <a-table v-if="drawerType === 'collect'" class="collect-folder-table" size="small" bordered row-key="id" :columns="collectColumns" :data-source="drawerDataList" :pagination="false" :loading="drawerPagination.loading" table-layout="fixed" :scroll="{ x: 600 }">
@@ -1589,6 +1589,29 @@ const saveDrawerData = () => {
 
 :global(html.dark-mode) :deep(.drawer-card-grid .save-path-input::placeholder) {
   color: #77798c !important;
+}
+/* 合集、短剧卡片按抽屉可用宽度自动排列。 */
+.drawer-scroll-container .drawer-card-container.grid-container {
+  display: block;
+
+  :deep(.ant-card-body) {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 210px), 1fr));
+    gap: 12px;
+    padding: 0;
+  }
+
+  :deep(.ant-card-body)::before,
+  :deep(.ant-card-body)::after {
+    display: none;
+  }
+
+  :deep(.ant-card-body > .drawer-card-grid) {
+    float: none;
+    width: 100% !important;
+    min-width: 0;
+    margin: 0 !important;
+  }
 }
 </style>
 
