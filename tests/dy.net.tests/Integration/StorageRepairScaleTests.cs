@@ -62,7 +62,11 @@ public class StorageRepairScaleTests : SqliteTestBase
             await resumed.ConfirmAsync(new() { RunId = result.RunId, All = true });
             await resumed.RunAsync(default);
             Assert.Equal(720600, (await Db.Queryable<DouyinVideoStatistic>().InSingleAsync("global")).TotalFileSize);
-            Assert.Equal(1200, await Db.Queryable<StorageFileReference>().CountAsync());
+            // Linux also stores physical mount references for the same work/path pair.
+            var references = await Db.Queryable<StorageFileReference>().ToListAsync();
+            Assert.Equal(
+                videos.Select(x => (x.Id, x.VideoSavePath)).OrderBy(x => x.Id).ToArray(),
+                references.Select(x => (Id: x.VideoId, x.Path)).Distinct().OrderBy(x => x.Id).ToArray());
             Assert.Equal(0, result.HashedFiles);
         }
         finally { Directory.Delete(root, true); }
