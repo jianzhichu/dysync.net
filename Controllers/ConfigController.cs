@@ -424,7 +424,7 @@ namespace dy.net.Controllers
             {
                 ("收藏存储路径", () => cookie.SavePath, value => cookie.SavePath = value),
                 ("喜欢视频存储路径", () => cookie.FavSavePath, value => cookie.FavSavePath = value),
-                ("上传视频存储路径", () => cookie.UpSavePath, value => cookie.UpSavePath = value),
+                ("博主视频存储路径", () => cookie.UpSavePath, value => cookie.UpSavePath = value),
                 ("合集存储路径", () => cookie.MixPath, value => cookie.MixPath = value),
                 ("短剧存储路径", () => cookie.SeriesPath, value => cookie.SeriesPath = value)
             };
