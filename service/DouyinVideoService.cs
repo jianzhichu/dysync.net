@@ -733,7 +733,7 @@ namespace dy.net.service
                         if (string.IsNullOrWhiteSpace(path)) return path;
                         var full = Path.GetFullPath(path);
                         foreach (var move in moves)
-                            if (StorageDiagnosticsService.IsInsideRoots(full, new[] { move.Key }))
+                            if (UserPathGuard.IsUnder(full, move.Key))
                                 return Path.Combine(move.Value, Path.GetRelativePath(move.Key, full));
                         return path;
                     }

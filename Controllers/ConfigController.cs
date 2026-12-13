@@ -19,39 +19,6 @@ namespace dy.net.Controllers
     [Authorize]
     public class ConfigController : ControllerBase
     {
-        [AllowAnonymous]
-        [HttpGet("storage/audit")]
-        public async Task<IActionResult> AuditStorage([FromServices] StorageAuditService audit,
-            [FromQuery] string root = null, [FromQuery] int sampleLimit = 20, CancellationToken cancellationToken = default)
-        {
-            try { return ApiResult.Success(await audit.AuditAsync(root, sampleLimit, cancellationToken)); }
-            catch (ArgumentException ex) { return ApiResult.Fail(ex.Message); }
-            catch (InvalidOperationException ex) { return ApiResult.Fail(ex.Message); }
-        }
-
-        [HttpPost("storage/repair")]
-        public async Task<IActionResult> RepairStorage([FromServices] StorageRepairService repair)
-        {
-            try { return ApiResult.Success(await repair.StartAsync()); }
-            catch (InvalidOperationException ex) { return ApiResult.Fail(ex.Message); }
-        }
-
-        [HttpGet("storage/repair")]
-        public async Task<IActionResult> GetStorageRepair([FromServices] StorageRepairService repair)
-            => ApiResult.Success(await repair.GetAsync());
-
-        [HttpPost("storage/repair/confirm")]
-        public async Task<IActionResult> ConfirmStorageRepair([FromServices] StorageRepairService repair, [FromBody] StorageRepairConfirmation confirmation)
-        {
-            try { return ApiResult.Success(await repair.ConfirmAsync(confirmation)); }
-            catch (InvalidOperationException ex) { return ApiResult.Fail(ex.Message); }
-        }
-
-        [HttpGet("storage/repair/logs")]
-        public async Task<IActionResult> GetStorageRepairLogs([FromServices] StorageRepairService repair,
-            [FromQuery] int pageIndex = 1, [FromQuery] int pageSize = 20,
-            [FromQuery] string action = null, [FromQuery] string keyword = null, [FromQuery] bool unreferencedOnly = false)
-            => ApiResult.Success(await repair.LogsAsync(pageIndex, pageSize, action, keyword, unreferencedOnly));
         private readonly DouyinCookieService dyCookieService;
 
         private readonly DouyinCommonService commonService;

@@ -15,8 +15,6 @@ public class SmokeTests
         Assert.Contains(typeof(DouyinCookie), BusinessEntityRegistry.Types);
         Assert.Contains(typeof(AdminUserInfo), BusinessEntityRegistry.Types);
         Assert.Contains(typeof(AudioExport), BusinessEntityRegistry.Types);
-        Assert.Contains(typeof(StorageMaintenanceState), BusinessEntityRegistry.Types);
-        Assert.Contains(typeof(StorageFileReference), BusinessEntityRegistry.Types);
-        Assert.Equal(22, BusinessEntityRegistry.Types.Length);
+        Assert.Equal(13, BusinessEntityRegistry.Types.Length);
     }
 }

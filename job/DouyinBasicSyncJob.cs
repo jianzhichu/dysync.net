@@ -130,7 +130,6 @@ namespace dy.net.job
         /// <returns>一个表示异步操作的任务</returns>
         public async Task Execute(IJobExecutionContext context)
         {
-            if (StorageRepairRuntime.Active) { Log.Information("存储修复进行中，跳过同步任务"); return; }
             Log.Information("【job】进入执行：{JobName}", context.JobDetail.Description ?? context.JobDetail.Key.ToString());
 
             // 在处理Cookie之前执行的预处理

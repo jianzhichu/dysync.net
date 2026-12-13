@@ -321,7 +321,6 @@
                 <InfoCircleOutlined class="text-blue-400 mr-1 mt-0.5" />
                 <span>仅影响后续新视频，不会移动已下载文件。</span>
               </div>
-              <StorageRepair />
             </div>
           </div>
         </section>
@@ -376,7 +375,6 @@
 </template>
 
 <script lang="ts" setup>
-import StorageRepair from '@/components/StorageRepair.vue';
 import { reactive, toRaw, ref, watch, onMounted, computed, nextTick } from 'vue';
 import type { UnwrapRef } from 'vue';
 import { Form, Tooltip } from 'ant-design-vue';
