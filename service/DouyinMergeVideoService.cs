@@ -111,7 +111,7 @@ namespace dy.net.service
         /// 视频合成（优化后：解决 FFmpeg 进程冲突，支持容错重试）
         /// </summary>
         public async Task<bool> MergeToVideo(string cookie, string rootPath, MediaMergeRequest request,
-            string outputVideoPath, string fileNamefolder, bool mergeImg2Viedo, bool downImage = false, bool downMp3 = false)
+            string outputVideoPath, string fileNamefolder, bool mergeImg2Viedo, bool downImage = false, bool downMp3 = false, List<string> savedFiles = null)
         {
             // 输入参数校验（避免无效执行）
             if (request == null || request.ImageUrls == null || request.ImageUrls.Count == 0)
@@ -143,12 +143,12 @@ namespace dy.net.service
                 // 保存下载的图片（如果需要）
                 if (downImage)
                 {
-                    await SaveDownloadedFilesAsync(rawImages, fileNamefolder, "jpg", Path.GetFileNameWithoutExtension(outputVideoPath));
+                    await SaveDownloadedFilesAsync(rawImages, fileNamefolder, "jpg", Path.GetFileNameWithoutExtension(outputVideoPath), savedFiles);
                 }
 
                 // 2. 下载音频
                 List<DouyinMergeVideoDto> rawAudios =new List<DouyinMergeVideoDto>();
-                if (mergeImg2Viedo && request.AudioUrls != null && request.AudioUrls.Count > 0)
+                if ((mergeImg2Viedo || downMp3) && request.AudioUrls != null && request.AudioUrls.Count > 0)
                 {
                     var (audios, audioError) = await DownloadMediaAsync(
                         request.AudioUrls.Select(x => new DouyinMergeVideoDto { Path = x })?.ToList(), Path.Combine(tempDir, "raw-audios"), "audio_", "mp3", cookie);
@@ -162,7 +162,7 @@ namespace dy.net.service
                     if (downMp3)
                     {
                         var ext = Path.GetExtension(rawAudios.FirstOrDefault()?.Path);
-                        await SaveDownloadedFilesAsync(rawAudios, fileNamefolder, ext, Path.GetFileNameWithoutExtension(outputVideoPath));
+                        await SaveDownloadedFilesAsync(rawAudios, fileNamefolder, ext, Path.GetFileNameWithoutExtension(outputVideoPath), savedFiles);
                     }
                 }
 
@@ -244,7 +244,7 @@ namespace dy.net.service
         /// <summary>
         /// 保存下载的文件（图片/音频）到目标目录
         /// </summary>
-        private static async Task SaveDownloadedFilesAsync(List<DouyinMergeVideoDto> sourcePaths, string targetFolder, string defaultExt, string videoFileName)
+        private static async Task SaveDownloadedFilesAsync(List<DouyinMergeVideoDto> sourcePaths, string targetFolder, string defaultExt, string videoFileName, List<string> savedFiles = null)
         {
             if (sourcePaths == null || sourcePaths.Count == 0) return;
             Directory.CreateDirectory(targetFolder); // 确保目标目录存在
@@ -256,6 +256,7 @@ namespace dy.net.service
                 string extension = Path.GetExtension(sourcePath.Path) ?? $".{defaultExt}";
                 string destFileName = $"{videoFileName}{index + 1:D3}{extension}";
                 string destPath = Path.Combine(targetFolder, destFileName);
+                if (savedFiles != null) lock (savedFiles) savedFiles.Add(destPath);
 
                 // 文件不存在时才复制，避免覆盖
                 if (!File.Exists(destPath))

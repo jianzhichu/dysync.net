@@ -21,10 +21,10 @@
                   <div class="summary-stat-divider"></div>
 
                   <div class="summary-stat-item">
-                    <span class="summary-stat-label">存储总计</span>
+                    <span class="summary-stat-label">占用磁盘</span>
                     <div class="stat-value size-count">
                       {{ fileSizeTotal }}
-                      <span class="value-label">G</span>
+                      <span class="value-label">GiB</span>
                     </div>
                   </div>
                 </div>
@@ -588,9 +588,7 @@ const debugLogCount = computed(() =>
   logs.value.reduce((count, log) => count + (getLogType(log) === 'DEBUG' ? 1 : 0), 0)
 );
 
-const infoLogCount = computed(() =>
-  logs.value.reduce((count, log) => count + (getLogType(log) === 'INFO' ? 1 : 0), 0)
-);
+const infoLogCount = computed(() => logs.value.reduce((count, log) => count + (getLogType(log) === 'INFO' ? 1 : 0), 0));
 
 const errorLogCount = computed(() =>
   logs.value.reduce((count, log) => count + (getLogType(log) === 'ERROR' ? 1 : 0), 0)
@@ -1378,7 +1376,6 @@ html.dark-mode .enable-sync-area {
 html.dark-mode .enable-sync-label {
   color: #9fc4ec;
 }
-
 </style>
 
 <style scoped>

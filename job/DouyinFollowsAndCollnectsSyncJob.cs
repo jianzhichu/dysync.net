@@ -46,6 +46,7 @@ namespace dy.net.job
 
         public async Task Execute(IJobExecutionContext context)
         {
+            if (StorageRepairRuntime.Active) { Log.Information("存储修复进行中，跳过同步任务"); return; }
             Log.Information("【job】进入执行：{JobName}", context.JobDetail.Description ?? context.JobDetail.Key.ToString());
             var cookies = await _dyCookieService.GetOpendCookiesAsync();
             if (cookies == null || !cookies.Any())

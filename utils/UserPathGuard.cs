@@ -69,7 +69,7 @@ namespace dy.net.utils
             if (!IsFnos)
             {
                 if (mustExist && !Directory.Exists(fullPath))
-                    throw new UserPathException($"{label}不存在或无法访问");
+                    throw new UserPathException($"{label}不存在或无法访问：{fullPath}");
                 return fullPath;
             }
 
@@ -80,7 +80,7 @@ namespace dy.net.utils
             EnsureAuthorized(realPath, label);
 
             if (mustExist && !Directory.Exists(realPath))
-                throw new UserPathException($"{label}不存在或无法访问");
+                throw new UserPathException($"{label}不存在或无法访问：{realPath}");
 
             return realPath;
         }
@@ -93,7 +93,7 @@ namespace dy.net.utils
             if (!IsFnos)
             {
                 if (mustExist && !File.Exists(fullPath))
-                    throw new UserPathException($"{label}不存在或无法访问");
+                    throw new UserPathException($"{label}不存在或无法访问：{fullPath}");
                 return fullPath;
             }
 
@@ -104,7 +104,7 @@ namespace dy.net.utils
             EnsureAuthorized(realPath, label);
 
             if (mustExist && !File.Exists(realPath))
-                throw new UserPathException($"{label}不存在或无法访问");
+                throw new UserPathException($"{label}不存在或无法访问：{realPath}");
 
             return realPath;
         }

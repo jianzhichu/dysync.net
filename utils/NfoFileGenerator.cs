@@ -73,7 +73,7 @@ namespace dy.net.utils
 
                             if (!File.Exists(nfoActorFullPath))
                             {
-                                File.Copy(safeAvatar, nfoActorFullPath, overwrite: true);
+                                ActorArtwork.EnsureLocalImage(safeAvatar, nfoActorFullPath);
                                 //File.Delete(video.AuthorAvatar);
                             }
                         }
@@ -88,6 +88,7 @@ namespace dy.net.utils
                         new() {
                             Name = DouyinFileNameHelper.SanitizeLinuxFileName(video.Author,"",true),
                             Role = "主演",
+                            Thumb = string.IsNullOrWhiteSpace(video.AuthorAvatar) ? null : ".actors/" + DouyinFileNameHelper.SanitizeLinuxFileName(video.Author,"",true) + Path.GetExtension(video.AuthorAvatar),
                         }
                     },
                     Author = DouyinFileNameHelper.SanitizeLinuxFileName(video.Author, "", true),
@@ -185,6 +186,8 @@ namespace dy.net.utils
                             if (!string.IsNullOrWhiteSpace(actor.Role))
                                 actorElement.Add(new XElement("role", CleanInvalidXmlChars(actor.Role)));
 
+                            if (!string.IsNullOrWhiteSpace(actor.Thumb))
+                                actorElement.Add(new XElement("thumb", CleanInvalidXmlChars(actor.Thumb)));
                             actorElement.Add(new XElement("tmdbid", ""));
 
                             root.Add(actorElement);

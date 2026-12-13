@@ -127,6 +127,12 @@ namespace dy.net.model.entity
         [SugarColumn(IsNullable = true)]
         public long FileSize { get; set; }
 
+        [SugarColumn(ColumnDataType = "TEXT", IsNullable = true)]
+        public string SavedFiles { get; set; }
+
+        [SugarColumn(Length = 30, IsNullable = true)]
+        public string FileSizeStatus { get; set; }
+
         /// <summary>
         /// 分辨率（如1920x1080, 3840x2160等）
         /// </summary>

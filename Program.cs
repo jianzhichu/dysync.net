@@ -169,6 +169,10 @@ namespace dy.net
             // 约定扫描会跳过已经注册的具体服务类型。
             services.AddScoped<DatabaseMigrationService>();
             services.AddSingleton<ApplicationRestartService>();
+            services.AddScoped<StorageRepairService>();
+            services.AddScoped<StorageAuditService>();
+            services.AddSingleton<StorageRepairWorker>();
+            services.AddHostedService(sp => sp.GetRequiredService<StorageRepairWorker>());
             services.AddSingleton<ImageUpdateService>();
             services.AddSingleton<ContainerUpdateService>();
             services.AddScoped<ConfigurationBackupService>();
@@ -227,6 +231,19 @@ namespace dy.net
             // 认证授权
             app.UseAuthentication();
             app.UseAuthorization();
+            app.Use(async (context, next) =>
+            {
+                if (StorageRepairRuntime.Active && context.Request.Path.StartsWithSegments("/api")
+                    && !HttpMethods.IsGet(context.Request.Method) && !HttpMethods.IsHead(context.Request.Method)
+                    && !context.Request.Path.StartsWithSegments("/api/auth")
+                    && context.Request.Path != "/api/config/storage/repair")
+                {
+                    context.Response.StatusCode = 409;
+                    await context.Response.WriteAsJsonAsync(new { code = 409, message = "存储修复进行中，请等待完成", data = (object)null });
+                    return;
+                }
+                await next();
+            });
 
             // 配置文件上传路径
             //ConfigureUploadPath(app, isDevelopment);

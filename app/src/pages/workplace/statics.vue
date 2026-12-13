@@ -1,4 +1,4 @@
-﻿<template>
+<template>
   <div class="stats-dashboard">
     <div class="dashboard-container">
       <!-- 左侧近10天同步趋势图 + 右侧核心统计概览 -->
@@ -18,8 +18,8 @@
               <div class="stat-value">{{ totalVideos }}</div>
             </div>
             <div class="main-stat-item total-space-item">
-              <span class="stat-meta">存储总计</span>
-              <div class="stat-value">{{ fileSizeTotal }} <span class="unit">G</span></div>
+              <span class="stat-meta" title="实际落盘的作品文件大小，单位 GiB">作品文件大小</span>
+              <div class="stat-value">{{ fileSizeTotal }} <span class="unit">GiB</span></div>
             </div>
           </div>
 

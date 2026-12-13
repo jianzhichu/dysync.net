@@ -78,6 +78,7 @@ public class AudioExportWorker : BackgroundService
         {
             try
             {
+                if (StorageRepairRuntime.Active) { await Task.Delay(1000, stoppingToken); continue; }
                 using var scope = scopes.CreateScope();
                 var db = scope.ServiceProvider.GetRequiredService<ISqlSugarClient>();
                 var task = await db.Queryable<AudioExport>().Where(x => x.Status == "queued")
@@ -87,8 +88,14 @@ public class AudioExportWorker : BackgroundService
                     await Task.Delay(2000, stoppingToken);
                     continue;
                 }
-                task.Status = "processing";
-                await db.Updateable(task).ExecuteCommandAsync();
+                await StorageRepairRuntime.Gate.WaitAsync(stoppingToken);
+                try
+                {
+                    if (StorageRepairRuntime.Active) continue;
+                    task.Status = "processing";
+                    await db.Updateable(task).ExecuteCommandAsync();
+                }
+                finally { StorageRepairRuntime.Gate.Release(); }
                 try
                 {
                     if (!IsFpk) task.OutputPath = ResolveOutputPath(task);

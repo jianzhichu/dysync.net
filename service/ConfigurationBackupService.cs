@@ -101,7 +101,7 @@ public sealed class ConfigurationBackupService
         {
             cookie.SavePath = ValidateOptionalDirectory(cookie.SavePath, "收藏存储路径");
             cookie.FavSavePath = ValidateOptionalDirectory(cookie.FavSavePath, "喜欢视频存储路径");
-            cookie.UpSavePath = ValidateOptionalDirectory(cookie.UpSavePath, "上传视频存储路径");
+            cookie.UpSavePath = ValidateOptionalDirectory(cookie.UpSavePath, "博主视频存储路径");
             cookie.MixPath = ValidateOptionalDirectory(cookie.MixPath, "合集存储路径");
             cookie.SeriesPath = ValidateOptionalDirectory(cookie.SeriesPath, "短剧存储路径");
         }

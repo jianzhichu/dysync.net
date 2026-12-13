@@ -130,6 +130,7 @@ namespace dy.net.job
         /// <returns>一个表示异步操作的任务</returns>
         public async Task Execute(IJobExecutionContext context)
         {
+            if (StorageRepairRuntime.Active) { Log.Information("存储修复进行中，跳过同步任务"); return; }
             Log.Information("【job】进入执行：{JobName}", context.JobDetail.Description ?? context.JobDetail.Key.ToString());
 
             // 在处理Cookie之前执行的预处理
@@ -1217,6 +1218,14 @@ namespace dy.net.job
                                 }
                             }
                             //动态视频生成nfo
+                            if (!string.IsNullOrWhiteSpace(dynamicVideo.DynamicVideos))
+                            {
+                                var kept = JsonConvert.DeserializeObject<List<DouyinMergeVideoDto>>(dynamicVideo.DynamicVideos);
+                                var merged = !kept.Any(x => WorkFileInventory.PathComparer.Equals(x.Path, dynamicVideo.VideoSavePath)) && File.Exists(dynamicVideo.VideoSavePath);
+                                if (!config.KeepDynamicVideo && merged) { dynamicVideo.DynamicVideos = null; dynamicVideo.SavedFiles = null; }
+                                else dynamicVideo.SavedFiles = JsonConvert.SerializeObject(kept.Select(x => x.Path).Where(File.Exists));
+                            }
+                            WorkFileInventory.Refresh(dynamicVideo);
                             if (cate != null && (VideoType == VideoTypeEnum.dy_mix || VideoType == VideoTypeEnum.dy_series))
                             {
                                 NfoFileGenerator.GenerateVideoNfoFile(config.CloseNfo, dynamicVideo, cate.Name);
@@ -1717,7 +1726,8 @@ namespace dy.net.job
 
 
                 // 执行图片合成视频操作
-                var mergeResult = await douyinMergeVideoService.MergeToVideo(cookie.Cookies, AppContext.BaseDirectory, reqParams, savePath, fileNamefolder, config.DownImageVideo, config.DownImage, config.DownMp3);
+                var savedFiles = new List<string>();
+                var mergeResult = await douyinMergeVideoService.MergeToVideo(cookie.Cookies, AppContext.BaseDirectory, reqParams, savePath, fileNamefolder, config.DownImageVideo, config.DownImage, config.DownMp3, savedFiles);
                 if (!mergeResult)
                 {
                     Log.Error($"[{cookie.UserName}][{VideoType.GetDesc()}]-图文视频-[{DouyinFileNameHelper.SanitizeLinuxFileName(item.Desc, item.AwemeId)}]合成失败!!!");
@@ -1767,10 +1777,6 @@ namespace dy.net.job
                         return null;
                     }
                 }
-                else
-                {
-                    savePath = "";
-                }
 
                 var coverUrl = cate is not null && cate.CateType != VideoTypeEnum.dy_custom_collect
               ? (item.MixInfo?.CoverUrl?.UrlList?.FirstOrDefault() ?? imageUrls.FirstOrDefault()?.Path ?? item.Music?.CoverHd?.UrlList?.FirstOrDefault())
@@ -1800,9 +1806,12 @@ namespace dy.net.job
                 videoEntity.FileHash = string.Empty; // 合成视频没有原始文件哈希
                 videoEntity.VideoUrl = "/"; // 合成视频没有原始URL
                 videoEntity.ViedoType = VideoType;
+                videoEntity.OnlyImgOrOnlyMp3 = !config.DownImageVideo;
+                videoEntity.SavedFiles = JsonConvert.SerializeObject(savedFiles);
                 videoEntity.IsMergeVideo = 1;// 标记为图片合成视频
 
 
+                WorkFileInventory.Refresh(videoEntity);
                 return videoEntity;
             }
             catch (Exception ex)
@@ -1899,6 +1908,8 @@ namespace dy.net.job
         /// <param name="cookie">用户Cookie</param>
         /// <param name="item">视频信息</param>
         /// <returns>一个元组，包含头像保存路径和头像URL</returns>
+        private static readonly SemaphoreSlim AvatarDownloadLock = new(1, 1);
+
         protected async Task<string> DownAuthorAvatar(DouyinCookie cookie, Aweme item, AppConfig config)
         {
             if (config.CloseNfo) return string.Empty;
@@ -1908,15 +1919,24 @@ namespace dy.net.job
             if (string.IsNullOrWhiteSpace(avatarUrl)) return string.Empty;
 
             // 拼接头像保存路径
-            var avatarSavePath = Path.Combine(GetAuthorAvatarBasePath(cookie), $"{item.Author.Uid}.jpg");
-            var avatarDir = Path.GetDirectoryName(avatarSavePath);
-            // 创建头像保存文件夹
-            if (!Directory.Exists(avatarDir)) Directory.CreateDirectory(avatarDir);
-            // 如果头像文件不存在，则下载
-            if (!File.Exists(avatarSavePath))
+            var legacyPath = Path.Combine(GetAuthorAvatarBasePath(cookie), $"{item.Author.Uid}.jpg");
+            var root = new[] { cookie.SavePath, cookie.FavSavePath, cookie.UpSavePath, cookie.MixPath, cookie.SeriesPath }
+                .FirstOrDefault(x => !string.IsNullOrWhiteSpace(x));
+            var avatarSavePath = UserPathGuard.ValidateFile(Path.Combine(root ?? GetAuthorAvatarBasePath(cookie), ".avatars", $"{item.Author.Uid}.jpg"), "共享头像", mustExist: false);
+            await AvatarDownloadLock.WaitAsync();
+            try
             {
-                await douyinHttpClientService.DownloadAsync(avatarUrl, avatarSavePath, cookie.Cookies);
+                Directory.CreateDirectory(Path.GetDirectoryName(avatarSavePath));
+                if (!File.Exists(avatarSavePath) || new FileInfo(avatarSavePath).Length == 0)
+                {
+                    if (File.Exists(avatarSavePath)) File.Delete(avatarSavePath);
+                    if (File.Exists(legacyPath) && new FileInfo(legacyPath).Length > 0)
+                        ActorArtwork.EnsureLocalImage(legacyPath, avatarSavePath);
+                    else
+                        await douyinHttpClientService.DownloadAsync(avatarUrl, avatarSavePath, cookie.Cookies);
+                }
             }
+            finally { AvatarDownloadLock.Release(); }
             return avatarSavePath;
         }
 
@@ -2053,7 +2073,7 @@ namespace dy.net.job
                 //VideoTitleSimplify = VideoType == VideoTypeEnum.dy_follows? GetVideoSimplifyTitle(item):string.Empty,
                 Id = IdGener.GetLong().ToString(),
                 Resolution = $"{bitRate.PlayAddr.Width}×{bitRate.PlayAddr.Height}",
-                FileSize = bitRate.PlayAddr.DataSize ?? 0,
+                FileSize = 0, // Filled from the actual saved files below, never API DataSize.
                 FileHash = bitRate.PlayAddr.FileHash,
                 Tag1 = tag1,
                 Tag2 = tag2,
@@ -2065,7 +2085,7 @@ namespace dy.net.job
                 SyncTime = DateTime.Now,
                 DyUserId = item.AuthorUserId == 0 ? item.Author?.Uid : item.AuthorUserId.ToString(),
                 CookieId = cookie.Id,
-                OnlyImgOrOnlyMp3 = string.IsNullOrWhiteSpace(savePath) && !config.DownImageVideo && (config.DownImage || config.DownMp3),
+                OnlyImgOrOnlyMp3 = (!File.Exists(savePath)) && !config.DownImageVideo && (config.DownImage || config.DownMp3),
                 CateId = cate?.Id,
                 CateXId = cate?.XId,
             };
@@ -2089,6 +2109,8 @@ namespace dy.net.job
                 }
             }
 
+            if (!File.Exists(savePath)) video.OnlyImgOrOnlyMp3 = !config.DownImageVideo;
+            WorkFileInventory.Refresh(video);
             return video;
         }
 

@@ -308,6 +308,7 @@ namespace dy.net.extension
                 var startupTimer = System.Diagnostics.Stopwatch.StartNew();
                 Log.Information("开始初始化数据库，共 {EntityCount} 个实体", _entityTypes.Length);
                 databaseConfiguration.EnsureDatabaseAvailable(db, databaseSettings);
+                StorageRepairSchemaUpgrade.EnsureConfirmationColumns(db);
                 db.CodeFirst.InitTables(_entityTypes);
                 Log.Information("启动阶段：业务表结构检查完成，耗时 {ElapsedMs} ms", startupTimer.ElapsedMilliseconds);
                 startupTimer.Restart();
