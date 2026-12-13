@@ -19,8 +19,11 @@ RUN ffmpeg -version
 
 COPY . .
 ARG BUILD_TIME=""
+ARG CHANGELOG=""
 ENV DYSYNC_BUILD_TIME=${BUILD_TIME}
+ENV DYSYNC_CHANGELOG=${CHANGELOG}
 LABEL net.dysync.build-time=${BUILD_TIME}
+LABEL net.dysync.changelog="${CHANGELOG}"
 ENV ASPNETCORE_URLS=http://*:10101
 ENV TZ=Asia/Shanghai
 ENTRYPOINT ["dotnet", "dy.net.dll"]

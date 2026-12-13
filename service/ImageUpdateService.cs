@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Net;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using jzc.http.lib;
@@ -16,11 +17,12 @@ public sealed class ImageUpdateService
     public ImageUpdateService(IHttpClientFactory clients, IConfiguration configuration)
     { this.clients = clients; this.configuration = configuration; }
     public sealed record ImageVersion(string Tag, string Image, string Architecture, DateTimeOffset? PushedAt,
-        DateTimeOffset? CreatedAt, string ImageId, DateTimeOffset? BuiltAt = null, string Digest = null);
+        DateTimeOffset? CreatedAt, string ImageId, DateTimeOffset? BuiltAt = null, string Digest = null, string Changelog = null);
     public sealed record VersionCatalog(string Source, string Repository, string Architecture, ImageVersion Current, List<ImageVersion> Images);
     private sealed record ApiResponse(int Code, VersionCatalog Data, string Message);
     public sealed record ImageUpdateInfo(bool CanCompare, bool HasUpdate, DateTimeOffset? CurrentBuiltAt, DateTimeOffset? LatestBuiltAt,
-        string Message, DateTimeOffset? LatestPushedAt = null, string Source = null, string Repository = null, string ImageId = null);
+        string Message, DateTimeOffset? LatestPushedAt = null, string Source = null, string Repository = null, string ImageId = null,
+        string Changelog = null);
     public static ImageUpdateInfo Compare(string current, string remote)
     {
         var currentTime = ParseTime(current);
@@ -56,6 +58,7 @@ public sealed class ImageUpdateService
 
     public static string DescribeFailure(Exception error) => error switch
     {
+        HttpRequestException { StatusCode: HttpStatusCode.TooManyRequests } => "版本服务请求过于频繁，请稍后重试",
         HttpRequestException { StatusCode: not null } http => $"版本服务返回 HTTP {(int)http.StatusCode.Value}，请检查 jzc.api 是否已更新并可访问",
         HttpRequestException => "无法连接版本服务，请检查服务器网络、DNS 或代理配置",
         OperationCanceledException => "版本服务请求超时，请稍后重试",
@@ -79,13 +82,27 @@ public sealed class ImageUpdateService
                 var catalog = await GetCatalogAsync(token, force);
                 var remote = catalog.Current;
                 cached = Compare(currentTime, remote?.BuiltAt?.ToString("O")) with
-                { LatestPushedAt = remote?.PushedAt, Source = source, Repository = catalog.Repository, ImageId = remote?.ImageId };
+                {
+                    LatestPushedAt = remote?.PushedAt,
+                    Source = source,
+                    Repository = catalog.Repository,
+                    ImageId = remote?.ImageId,
+                    Changelog = remote?.Changelog
+                };
                 if (remote == null) cached = cached with { Message = "所选仓库中没有当前架构的 latest 标签" };
                 expires = DateTimeOffset.UtcNow.AddMinutes(5);
             }
             catch (Exception ex) when (!token.IsCancellationRequested)
             {
                 Serilog.Log.Warning(ex, "镜像更新检查失败，来源 {Source}，标签 {Tag}", source, configuration["tagName"]);
+
+                // 限流或临时网络错误时保留上一次成功结果，避免把“有新版本”误报成“检查失败”。
+                if (cached != null && cached.CanCompare && key == cachedKey)
+                {
+                    expires = DateTimeOffset.UtcNow.AddSeconds(30);
+                    return cached;
+                }
+
                 cached = new(false, false, ParseTime(currentTime), null, DescribeFailure(ex), Source: source);
                 expires = DateTimeOffset.UtcNow.AddSeconds(30);
             }

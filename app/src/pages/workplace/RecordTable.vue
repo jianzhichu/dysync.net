@@ -130,7 +130,6 @@
           <a-alert type="error" showIcon :message="errorMessage" description="建议尝试：1. 检查网络连接 2. 刷新页面重试 3. 联系管理员" />
         </div>
         <video ref="videoRef" class="video-element" controls preload="metadata" :autoplay="autoPlay" :muted="autoMuted" @error="handleVideoError" @loadeddata="() => isVideoLoading = false" @waiting="() => isVideoLoading = true" @canplay="() => isVideoLoading = false" :style="{ opacity: isVideoLoading || hasError ? 0 : 1, transition: 'opacity 0.3s ease' }">
-          <source :src="videoUrl" type="video/mp4" />
           您的浏览器不支持 HTML5 视频播放，请升级浏览器。
         </video>
       </div>
@@ -831,8 +830,10 @@ const pauseVideo = () => {
     video.removeEventListener('progress', videoProgressListener);
     videoProgressListener = null;
   }
-  // 清空src
-  video.src = '';
+  // 注意：不能设置 video.src = ''。空 src 会被浏览器解析成当前页面地址并触发 error(code=4)，
+  // 弹窗关闭动画期间就会闪出“视频格式不支持”。直接移除 src 再 load 即可释放资源。
+  video.removeAttribute('src');
+  video.load();
   // 重置状态
   isVideoLoading.value = false;
 };
@@ -840,7 +841,11 @@ const pauseVideo = () => {
 /** 视频错误处理 */
 const handleVideoError = (e: Event) => {
   const video = e.target as HTMLVideoElement;
-  const errorCode = video.error?.code;
+
+  // 弹窗已关闭，或正在释放资源（没有 src）时浏览器也会触发 error，这些不是真正的播放失败。
+  if (!isModalOpen.value || !video.getAttribute('src') || !video.error) return;
+
+  const errorCode = video.error.code;
 
   const errorMap: Record<number, string> = {
     1: '视频加载中断',
@@ -863,10 +868,11 @@ const handleVideoError = (e: Event) => {
 
 /** 关闭视频弹窗 */
 const handleCancel = () => {
+  // 先标记关闭，后续释放资源时触发的 error 事件会被忽略
+  isModalOpen.value = false;
+  hasError.value = false;
   // 暂停视频并释放资源
   pauseVideo();
-  // 立即关闭弹窗
-  isModalOpen.value = false;
   // 延迟重置状态
   setTimeout(() => {
     currentVideoInfo.value = null;

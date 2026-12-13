@@ -33,11 +33,11 @@ public class ImageUpdateServiceTests
     }
     private static IConfiguration Configuration(string source = "tencent", string time = "2026-01-01T00:00:00Z") => new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string>
     { ["tagName"] = "latest", ["deploy"] = "docker", ["DYSYNC_BUILD_TIME"] = time, ["DYSYNC_IMAGE_SOURCE"] = source }).Build();
-    private static HttpResponseMessage Catalog(string source, string builtAt = "2026-01-02T00:00:00Z")
+    private static HttpResponseMessage Catalog(string source, string builtAt = "2026-01-02T00:00:00Z", string changelog = null)
     {
         var arch = RuntimeInformation.ProcessArchitecture == Architecture.Arm64 ? "arm64" : "amd64";
         var repo = source == "dockerhub" ? "jianzhichu/dysync.net" : arch == "arm64" ? "jianzhichu/dysync_arm" : "jianzhichu/dysync";
-        var image = new { tag = "latest", image = "image:latest", architecture = arch, builtAt, pushedAt = "2026-01-03T00:00:00Z", imageId = "config-digest" };
+        var image = new { tag = "latest", image = "image:latest", architecture = arch, builtAt, pushedAt = "2026-01-03T00:00:00Z", imageId = "config-digest", changelog };
         var body = JsonSerializer.Serialize(new { code = 0, data = new { source, repository = repo, architecture = arch, current = image, images = new[] { image } } });
         return new(HttpStatusCode.OK) { Content = new StringContent(body, Encoding.UTF8, "application/json") };
     }
@@ -89,6 +89,37 @@ public class ImageUpdateServiceTests
         Assert.Equal("tencent", (await service.CheckAsync(CancellationToken.None)).Source);
         Assert.Equal(1, count);
     }
+    [Fact]
+    public async Task ReturnsChangelogForLatestImage()
+    {
+        var service = new ImageUpdateService(new Factory(_ => Catalog("tencent", changelog: "修复 A|优化 B")), Configuration());
+        var result = await service.CheckAsync(CancellationToken.None);
+        Assert.Equal("修复 A|优化 B", result.Changelog);
+    }
+
+    [Fact]
+    public void DescribesRateLimitClearly()
+    {
+        var error = new HttpRequestException("rate limited", null, HttpStatusCode.TooManyRequests);
+        Assert.Equal("版本服务请求过于频繁，请稍后重试", ImageUpdateService.DescribeFailure(error));
+    }
+
+    [Fact]
+    public async Task KeepsLastSuccessfulResultWhenRateLimited()
+    {
+        var calls = 0;
+        var service = new ImageUpdateService(new Factory(_ => ++calls == 1
+            ? Catalog("tencent", changelog: "新版本内容")
+            : new HttpResponseMessage(HttpStatusCode.TooManyRequests)), Configuration());
+
+        var first = await service.CheckAsync(CancellationToken.None);
+        Assert.True(first.HasUpdate);
+
+        var second = await service.CheckAsync(CancellationToken.None, force: true);
+        Assert.True(second.HasUpdate);
+        Assert.Equal("新版本内容", second.Changelog);
+    }
+
     [Fact]
     public async Task RegistryFailureDoesNotReportAnUpdate()
     {

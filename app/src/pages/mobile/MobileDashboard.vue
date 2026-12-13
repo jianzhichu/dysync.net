@@ -829,6 +829,8 @@ const closeVideoPlayer = () => {
   videoPlayerRef.value?.pause();
 };
 const handleVideoError = () => {
+  // 关闭弹窗清空 src 时浏览器也会触发 error，弹窗已关闭或地址为空时忽略
+  if (!showVideoPlayer.value || !videoPlayUrl.value) return;
   videoError.value = true;
 };
 const onVideoPause = () => {

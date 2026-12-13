@@ -20,14 +20,20 @@ const dyVersions = ref<string[]>([]);
 const versionPopoverVisible = ref<boolean>(false);
 // 新增：是否有新版本（用于气泡提示）
 const hasNewVersion = ref<boolean>(false);
-interface ChannelUpdate { canCompare: boolean; hasUpdate: boolean; currentBuiltAt?: string; latestBuiltAt?: string; latestPushedAt?: string; source?: string; repository?: string; message: string }
+interface ChannelUpdate { canCompare: boolean; hasUpdate: boolean; currentBuiltAt?: string; latestBuiltAt?: string; latestPushedAt?: string; source?: string; repository?: string; changelog?: string; message: string }
 const channelUpdate = ref<ChannelUpdate>();
 const channelChecking = ref(false);
+// 手动刷新也做 30 秒节流，避免连续点击把 jzc.api 的限流打满。
+let lastChannelRefreshAt = 0;
 const currentTag = ref('');
 const currentBuiltAt = ref<string>();
 const versionListKnown = ref(false);
 const latestTag = computed(() => currentTag.value.toLowerCase() === 'latest'
   ? currentTag.value : (dyVersions.value[0]?.replace(/（[^）]*）/g, '') || currentTag.value));
+const updateChangelog = computed(() => (channelUpdate.value?.changelog ?? '')
+  .split(/\r?\n|\|/)
+  .map(item => item.trim())
+  .filter(Boolean));
 const isUpToDate = computed(() => !channelChecking.value && (currentTag.value.toLowerCase() === 'latest'
   ? channelUpdate.value?.canCompare === true && !channelUpdate.value.hasUpdate
   : versionListKnown.value && compareVersionTags(latestTag.value, currentTag.value) === 0));
@@ -168,6 +174,9 @@ function startUpdateMonitor() {
 async function refreshChannelUpdate(force = false) {
   const current = useApiStore().getCachedVer()?.data;
   if (current?.tag?.toLowerCase() !== 'latest' || current?.deploy !== 'docker') { channelUpdate.value = undefined; return; }
+  const now = Date.now();
+  if (force && now - lastChannelRefreshAt < 30000) force = false;
+  lastChannelRefreshAt = now;
   channelChecking.value = true;
   try {
     const response = await http.request<any, { code: number; data: ChannelUpdate }>('/api/version/channel-update', 'get', { force }, { silent: true } as any);
@@ -179,6 +188,9 @@ async function refreshChannelUpdate(force = false) {
 }
 // 手动获取版本时的加载状态
 const versionLoading = ref<boolean>(false);
+// 防止双击/连点：加载中或距上次点击不足 1 秒时不再发起第二遍请求。
+const VERSION_FETCH_COOLDOWN_MS = 1000;
+let lastVersionFetchAt = 0;
 
 // 仓库地址常量
 const gitRepos = ref([
@@ -280,10 +292,12 @@ const handleVersionCacheUpdated = () => {
 
 // 手动点击“获取版本”：强制同时刷新 checktag 和 getver。
 const showVersionNotification = async () => {
-  if (versionLoading.value) {
+  const now = Date.now();
+  if (versionLoading.value || channelChecking.value || now - lastVersionFetchAt < VERSION_FETCH_COOLDOWN_MS) {
     return;
   }
 
+  lastVersionFetchAt = now;
   versionLoading.value = true;
 
   try {
@@ -369,7 +383,13 @@ const showGit = () => {
               <div v-if="channelChecking || versionLoading" class="version-notice" role="status">正在检查更新…</div>
               <div v-else-if="hasNewVersion" class="version-notice is-new" role="status"><span class="version-status-dot"></span>有新版本</div>
               <div v-else-if="isUpToDate" class="version-notice is-current" role="status"><span class="version-status-dot"></span>当前已是最新版</div>
-              <div v-else class="version-notice" role="status">暂时无法检查更新</div>
+              <div v-else class="version-notice" role="status">{{ channelUpdate?.message || '暂时无法检查更新' }}</div>
+              <div v-if="!channelChecking && !versionLoading && hasNewVersion && updateChangelog.length" class="version-changelog" role="status">
+                <div class="version-changelog-title">更新内容</div>
+                <ul class="version-changelog-list">
+                  <li v-for="(item, index) in updateChangelog" :key="index">{{ item }}</li>
+                </ul>
+              </div>
               <a-button v-if="!channelChecking && !versionLoading && updaterEnabled && channelUpdate?.canCompare && channelUpdate?.hasUpdate" class="version-update-button" type="primary" block @click="installUpdate">一键更新</a-button>
             </template>
             <div v-if="updateState !== 'idle'" class="version-update-progress" role="status" aria-live="polite">
@@ -389,12 +409,14 @@ const showGit = () => {
         <a-badge :dot="hasNewVersion">
           <TagsOutlined
             class="action-icon"
+            :class="{ 'is-checking': versionLoading }"
             :style="{
               animation: versionLoading
                 ? 'custom-spin 1s linear infinite'
                 : 'none'
             }"
-            title="获取版本"
+            :title="versionLoading ? '正在获取版本…' : '获取版本'"
+            :aria-disabled="versionLoading"
             @click="showVersionNotification"
           />
         </a-badge>
@@ -464,6 +486,10 @@ const showGit = () => {
 .action-icon {
   font-size: 20px;
 }
+.action-icon.is-checking {
+  pointer-events: none;
+  cursor: wait;
+}
 
 :global(.version-popover-overlay .ant-popover-inner) {
   border-radius: 14px;
@@ -480,6 +506,14 @@ const showGit = () => {
 .version-notice.is-new { color: #7c3aed; }
 .version-notice.is-current { color: #389e0d; }
 .version-status-dot { width: 7px; height: 7px; flex: 0 0 auto; border-radius: 50%; background: currentColor; }
+.version-changelog {
+  margin-top: 12px; padding: 10px 12px;
+  background: #fafafa; border: 1px solid #f0f0f0; border-radius: 8px;
+  max-height: 168px; overflow-y: auto;
+}
+.version-changelog-title { margin-bottom: 6px; color: #595959; font-size: 13px; font-weight: 600; }
+.version-changelog-list { margin: 0; padding-left: 18px; color: #595959; font-size: 13px; line-height: 1.7; }
+.version-changelog-list li + li { margin-top: 2px; }
 .version-update-button {
   margin-top: 16px; height: 38px; border-radius: 8px;
   &:not(:disabled) { background: #7c3aed; border-color: #7c3aed; }
