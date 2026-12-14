@@ -35,6 +35,10 @@ export default ({ command, mode }) => {
       port: 8001,
       open: false, //自动打开
       proxy: {
+        '/douyin-cookie.zip': {
+          target: env.VITE_API_URL,
+          changeOrigin: true,
+        },
         '/api': {
           target: env.VITE_API_URL,
           ws: true,

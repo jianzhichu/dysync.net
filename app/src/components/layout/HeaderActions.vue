@@ -6,6 +6,7 @@ import { StepinHeaderAction } from 'stepin';
 import DayNightSwitch from '@/components/switch/DayNightSwitch.vue';
 import { TagsOutlined, CopyOutlined, GithubOutlined } from '@ant-design/icons-vue';
 import Fullscreen from '../fullscreen/Fullscreen.vue';
+import CookieExtensionDownload from './CookieExtensionDownload.vue';
 import { useApiStore } from '@/store';
 import { VERSION_CACHE_UPDATED_EVENT } from '@/store/coreapi';
 import { buildVersionDisplay, compareVersionTags } from '@/utils/version';
@@ -426,6 +427,8 @@ const showGit = () => {
   </StepinHeaderAction>
 
   <!-- Git 开源地址弹窗（保留原有实现） -->
+  <CookieExtensionDownload />
+
   <StepinHeaderAction>
     <div class="action-item">
       <a-popover v-model:visible="popoverVisible" placement="bottom" trigger="click" overlay-class="git-popover-overlay" @visible-change="(visible) => popoverVisible = visible">

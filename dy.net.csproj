@@ -53,6 +53,7 @@
 
 
   <ItemGroup>
+    <Content Include="wwwroot\douyin-cookie.zip" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="Always" />
     <Content Remove="wwwroot\index.html" />
 	  
   </ItemGroup>
