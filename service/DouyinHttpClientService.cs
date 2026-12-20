@@ -5,7 +5,11 @@ using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.Primitives;
 using Newtonsoft.Json;
 using Serilog;
+using System.Net;
+using System.Net.Http.Headers;
 using System.Net.Sockets;
+using System.Security.Cryptography;
+using System.Text;
 
 namespace dy.net.service
 {
@@ -53,6 +57,7 @@ namespace dy.net.service
                 requestMessage.Headers.Referrer = new Uri(refererValue);
             }
 
+            cookie = DouyinWebSigner.SanitizeCookieString(cookie);
             if (!string.IsNullOrEmpty(cookie))
             {
                 requestMessage.Headers.TryAddWithoutValidation("Cookie", cookie);
@@ -64,6 +69,254 @@ namespace dy.net.service
                 requestMessage,
                 HttpCompletionOption.ResponseHeadersRead);
         }
+
+        #region 网页签名请求（ArgusSecurityPlugin 风控网关）
+
+        /// <summary>单次接口请求结果。</summary>
+        private sealed class DouyinApiResult
+        {
+            public HttpStatusCode StatusCode { get; set; }
+            public string Body { get; set; } = string.Empty;
+            public bool IsBlocked { get; set; }
+            public bool IsSuccess => (int)StatusCode >= 200 && (int)StatusCode < 300;
+        }
+
+        /// <summary>签名会话：uifid + 实际发送用的 Cookie。</summary>
+        private sealed class DouyinSession
+        {
+            public string Uifid { get; set; } = string.Empty;
+            public string Cookie { get; set; } = string.Empty;
+            /// <summary>cookie = uifid 取自用户 Cookie；visitor = 自动获取的访客身份。</summary>
+            public string UifidSource { get; set; } = "cookie";
+        }
+
+        /// <summary>
+        /// 发送带网页签名（x-secsdk-web-signature）的抖音接口请求：
+        /// 1. uifid 优先取 Cookie；没有时自动获取访客身份（首页 x-tt-trace-host + 注册 ttwid）；
+        /// 2. Cookie 里的 uifid 被网关拦截时，改用访客身份重试一次。
+        /// </summary>
+        private async Task<DouyinApiResult> SendSignedApiRequestAsync(
+            HttpMethod method,
+            string path,
+            IEnumerable<KeyValuePair<string, string>> parameters,
+            string referer,
+            string cookie,
+            IReadOnlyCollection<string> formFieldNames = null,
+            string csrfToken = null)
+        {
+            // 兼容用户复制时带上 "Cookie:" 前缀或换行的情况，否则 Cookie 头不合法会误判为未登录
+            cookie = DouyinWebSigner.SanitizeCookieString(cookie);
+            var source = (parameters ?? Enumerable.Empty<KeyValuePair<string, string>>()).ToList();
+            var formFields = formFieldNames ?? Array.Empty<string>();
+            var formPairs = formFields
+                .Select(name =>
+                {
+                    var hit = source.FirstOrDefault(p => string.Equals(p.Key, name, StringComparison.Ordinal));
+                    return new KeyValuePair<string, string>(name, hit.Value ?? string.Empty);
+                })
+                .ToList();
+            var querySource = formFields.Count == 0
+                ? source
+                : source.Where(p => !formFields.Contains(p.Key)).ToList();
+            var body = formPairs.Count > 0 ? DouyinWebSigner.EncodePairs(formPairs) : null;
+            var signable = querySource
+                .Where(p => !DouyinWebSigner.IsPlaceholderKey(p.Key))
+                .Select(p => new KeyValuePair<string, string>(p.Key, p.Value ?? string.Empty))
+                .ToList();
+
+            var cookieMap = DouyinWebSigner.ParseCookieMap(cookie);
+            var session = new DouyinSession
+            {
+                Uifid = DouyinWebSigner.PickUifid(cookieMap),
+                Cookie = cookie,
+                UifidSource = "cookie"
+            };
+
+            if (string.IsNullOrEmpty(session.Uifid))
+            {
+                try
+                {
+                    var visitor = await FetchVisitorIdentityAsync(cookie);
+                    if (visitor != null && !string.IsNullOrEmpty(visitor.Uifid))
+                        session = visitor;
+                }
+                catch (Exception ex)
+                {
+                    Log.Warning(ex, "获取抖音访客身份失败，将使用未签名请求，path={Path}", path);
+                }
+            }
+
+            var result = await SendSignedApiRequestOnceAsync(method, path, signable, session, referer, body, csrfToken);
+
+            if (result.IsBlocked && session.UifidSource == "cookie")
+            {
+                try
+                {
+                    var visitor = await FetchVisitorIdentityAsync(cookie);
+                    if (visitor != null && !string.IsNullOrEmpty(visitor.Uifid))
+                    {
+                        var retryResult = await SendSignedApiRequestOnceAsync(method, path, signable, visitor, referer, body, csrfToken);
+                        if (!retryResult.IsBlocked)
+                            return retryResult;
+                        Log.Warning("使用访客身份重试后仍被抖音网关拦截，path={Path}", path);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Log.Warning(ex, "使用访客身份重试失败，path={Path}", path);
+                }
+            }
+
+            return result;
+        }
+
+        private async Task<DouyinApiResult> SendSignedApiRequestOnceAsync(
+            HttpMethod method,
+            string path,
+            IEnumerable<KeyValuePair<string, string>> signableParameters,
+            DouyinSession session,
+            string referer,
+            string body,
+            string csrfToken)
+        {
+            var cookieMap = DouyinWebSigner.ParseCookieMap(session.Cookie);
+            cookieMap.TryGetValue("s_v_web_id", out var sVWebId);
+            var signed = DouyinWebSigner.SignQuery(signableParameters, session.Uifid, sVWebId);
+            var fullPath = string.IsNullOrEmpty(signed.Query) ? path : path + "?" + signed.Query;
+
+            using var requestMessage = new HttpRequestMessage(method, fullPath);
+            requestMessage.Headers.TryAddWithoutValidation("Accept", "application/json, text/plain, */*");
+            requestMessage.Headers.TryAddWithoutValidation("Origin", DouyinWebSigner.DouyinOrigin);
+
+            if (!string.IsNullOrEmpty(referer) && Uri.IsWellFormedUriString(referer, UriKind.Absolute))
+            {
+                requestMessage.Headers.Referrer = new Uri(referer);
+            }
+
+            if (!string.IsNullOrEmpty(session.Cookie))
+            {
+                requestMessage.Headers.TryAddWithoutValidation("Cookie", session.Cookie);
+            }
+
+            foreach (var header in signed.Headers)
+            {
+                requestMessage.Headers.TryAddWithoutValidation(header.Key, header.Value);
+            }
+
+            if (!string.IsNullOrEmpty(body))
+            {
+                var content = new ByteArrayContent(Encoding.UTF8.GetBytes(body));
+                content.Headers.ContentType = MediaTypeHeaderValue.Parse("application/x-www-form-urlencoded; charset=UTF-8");
+                requestMessage.Content = content;
+                if (!string.IsNullOrEmpty(csrfToken))
+                {
+                    requestMessage.Headers.TryAddWithoutValidation("x-secsdk-csrf-token", csrfToken);
+                }
+            }
+
+            var httpClient = _clientFactory.CreateClient(DouyinRequestParamManager.DY_HTTP_CLIENT);
+            using var response = await httpClient.SendAsync(requestMessage, HttpCompletionOption.ResponseHeadersRead);
+            var responseBody = await response.Content.ReadAsStringAsync();
+            return new DouyinApiResult
+            {
+                StatusCode = response.StatusCode,
+                Body = responseBody,
+                IsBlocked = DouyinWebSigner.IsGatewayBlocked(response.StatusCode, responseBody)
+            };
+        }
+
+        /// <summary>
+        /// 获取访客身份（无需登录 Cookie 也能通过网关）：
+        /// GET 首页取响应头 x-tt-trace-host 作为 uifid 并合并 Set-Cookie；
+        /// POST /ttwid/register 注册新的 ttwid；补齐 passport_csrf_token。原有登录 Cookie 字段保持不变。
+        /// </summary>
+        private async Task<DouyinSession> FetchVisitorIdentityAsync(string cookie)
+        {
+            var cookieMap = DouyinWebSigner.ParseCookieMap(cookie);
+            // 旧 ttwid 会让 /ttwid/register 不再下发新值，先移除以便重新注册
+            cookieMap.Remove("ttwid");
+            cookieMap.Remove("__ac_nonce");
+
+            var httpClient = _clientFactory.CreateClient(DouyinRequestParamManager.DY_HTTP_CLIENT);
+
+            string uifid;
+            using (var homeRequest = new HttpRequestMessage(HttpMethod.Get, "/"))
+            {
+                homeRequest.Headers.TryAddWithoutValidation("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8");
+                homeRequest.Headers.TryAddWithoutValidation("Accept-Language", "zh-CN,zh;q=0.9");
+                using var homeResponse = await httpClient.SendAsync(homeRequest, HttpCompletionOption.ResponseHeadersRead);
+                DouyinWebSigner.MergeSetCookies(cookieMap, ReadSetCookieHeaders(homeResponse), true);
+                uifid = ReadFirstHeader(homeResponse, "x-tt-trace-host");
+            }
+
+            if (string.IsNullOrEmpty(uifid))
+                return null;
+
+            const string registerPayload = "{\"aid\":6383,\"service\":\"www.douyin.com\",\"region\":\"cn\",\"need_t\":1,\"migrate_priority\":0,\"cb_url_protocol\":\"https\",\"domain\":\".douyin.com\"}";
+            try
+            {
+                using var registerRequest = new HttpRequestMessage(HttpMethod.Post, "/ttwid/register");
+                registerRequest.Headers.TryAddWithoutValidation("Accept", "application/json, text/plain, */*");
+                var cookieHeader = DouyinWebSigner.CookieMapToString(cookieMap);
+                if (!string.IsNullOrEmpty(cookieHeader))
+                {
+                    registerRequest.Headers.TryAddWithoutValidation("Cookie", cookieHeader);
+                }
+                var registerContent = new ByteArrayContent(Encoding.UTF8.GetBytes(registerPayload));
+                registerContent.Headers.ContentType = MediaTypeHeaderValue.Parse("application/json");
+                registerRequest.Content = registerContent;
+
+                using var registerResponse = await httpClient.SendAsync(registerRequest, HttpCompletionOption.ResponseHeadersRead);
+                DouyinWebSigner.MergeSetCookies(cookieMap, ReadSetCookieHeaders(registerResponse), true);
+            }
+            catch (Exception ex)
+            {
+                // 拿不到 ttwid 时继续使用现有 Cookie
+                Log.Warning(ex, "注册抖音访客 ttwid 失败，继续使用现有 Cookie");
+            }
+
+            if (!cookieMap.TryGetValue("passport_csrf_token", out var csrfToken) || string.IsNullOrEmpty(csrfToken))
+            {
+                var randomBytes = new byte[16];
+                RandomNumberGenerator.Fill(randomBytes);
+                cookieMap["passport_csrf_token"] = Convert.ToHexString(randomBytes).ToLowerInvariant();
+            }
+
+            return new DouyinSession
+            {
+                Uifid = uifid,
+                Cookie = DouyinWebSigner.CookieMapToString(cookieMap),
+                UifidSource = "visitor"
+            };
+        }
+
+        private static IEnumerable<string> ReadSetCookieHeaders(HttpResponseMessage response)
+        {
+            if (response.Headers.TryGetValues("Set-Cookie", out var values))
+                return values;
+            return Array.Empty<string>();
+        }
+
+        private static string ReadFirstHeader(HttpResponseMessage response, string name)
+        {
+            if (response.Headers.TryGetValues(name, out var values))
+            {
+                var first = values.FirstOrDefault();
+                if (!string.IsNullOrEmpty(first))
+                    return first.Trim();
+            }
+            return string.Empty;
+        }
+
+        private T DeserializeJson<T>(string body) where T : class
+        {
+            if (string.IsNullOrWhiteSpace(body))
+                return null;
+            using var reader = new JsonTextReader(new StringReader(body));
+            return JsonSerializer.Create(_jsonSettings).Deserialize<T>(reader);
+        }
+
+        #endregion
 
         #region 收藏夹相关方法（保留原有逻辑，仅优化资源释放）
         public async Task<DouyinVideoInfoResponse> SyncCollectVideos(string cursor, string count, string cookie)
@@ -77,28 +330,32 @@ namespace dy.net.service
 
             try
             {
-                var requestUrl = "/aweme/v1/web/aweme/listcollection";
-                var refererValue = "https://www.douyin.com";
-
+                // 按当前网页真实请求发送：路径带末尾斜杠、count/cursor 放表单 Body、携带页面 Referer 与网页签名
                 var requestParameters = DouyinRequestParamManager.CreateCollectParams(cursor, count);
+                var result = await SendSignedApiRequestAsync(
+                    HttpMethod.Post,
+                    "/aweme/v1/web/aweme/listcollection/",
+                    requestParameters,
+                    DouyinWebSigner.CollectReferer,
+                    cookie,
+                    formFieldNames: new[] { "count", "cursor" },
+                    csrfToken: "DOWNGRADE");
 
-                using var response = await GetHttpResponseMessage(HttpMethod.Post, requestUrl, requestParameters, refererValue, cookie);
-                if (response.IsSuccessStatusCode)
+                if (result.IsBlocked)
                 {
-                    using var stream = await response.Content.ReadAsStreamAsync();
-                    using var reader = new StreamReader(stream);
-                    using var jsonReader = new JsonTextReader(reader);
-                    var model = JsonSerializer.Create(_jsonSettings).Deserialize<DouyinVideoInfoResponse>(jsonReader);
-                    if (model == null)
-                        Log.Error($"SyncCollectVideos fail, data is null");
-                    return model;
-                    
-                }
-                else
-                {
-                    Log.Error($"SyncCollectVideos fail: {response.StatusCode}");
+                    Log.Error("SyncCollectVideos blocked by douyin gateway, status={StatusCode}", result.StatusCode);
                     return null;
                 }
+                if (!result.IsSuccess)
+                {
+                    Log.Error($"SyncCollectVideos fail: {result.StatusCode}");
+                    return null;
+                }
+
+                var model = DeserializeJson<DouyinVideoInfoResponse>(result.Body);
+                if (model == null)
+                    Log.Error($"SyncCollectVideos fail, data is null");
+                return model;
             }
             catch (Exception ex)
             {
@@ -458,26 +715,28 @@ namespace dy.net.service
 
             try
             {
-                var requestUrl = "/aweme/v1/web/user/following/list";
-                var refererValue = "https://www.douyin.com/user/self?showTab=like";
-
+                // 路径带末尾斜杠并附加网页签名，与网页端真实请求一致
                 var requestParameters = DouyinRequestParamManager.CreateMyFollowParams(
-                    secUserId, offset, count);
+                    DouyinWebSigner.NormalizeSecUserId(secUserId), offset, count);
+                var result = await SendSignedApiRequestAsync(
+                    HttpMethod.Get,
+                    "/aweme/v1/web/user/following/list/",
+                    requestParameters,
+                    DouyinWebSigner.FollowingReferer,
+                    cookie);
 
-                using var response = await GetHttpResponseMessage(HttpMethod.Get, requestUrl, requestParameters, refererValue, cookie);
-                if (response.IsSuccessStatusCode)
+                if (result.IsBlocked)
                 {
-                    using var stream = await response.Content.ReadAsStreamAsync();
-                    using var reader = new StreamReader(stream);
-                    using var jsonReader = new JsonTextReader(reader);
-                    var model = JsonSerializer.Create(_jsonSettings).Deserialize<DouyinFollowInfoResponse>(jsonReader);
-                    return model;
-                }
-                else
-                {
-                    Log.Error($"SyncMyFollows fail: {response.StatusCode}");
+                    Log.Error("SyncMyFollows blocked by douyin gateway, status={StatusCode}", result.StatusCode);
                     return null;
                 }
+                if (!result.IsSuccess)
+                {
+                    Log.Error($"SyncMyFollows fail: {result.StatusCode}");
+                    return null;
+                }
+
+                return DeserializeJson<DouyinFollowInfoResponse>(result.Body);
             }
             catch (Exception ex)
             {
@@ -498,14 +757,21 @@ namespace dy.net.service
             {
                 if (!string.IsNullOrWhiteSpace(douyinCookie.SecUserId))
                 {
-                    var res = await SyncMyFollows("1", "10", douyinCookie.SecUserId, douyinCookie.Cookies);
-                    return res != null && res.StatusCode == 0;
+                    try
+                    {
+                        var res = await SyncMyFollows("1", "0", douyinCookie.SecUserId, douyinCookie.Cookies);
+                        if (res != null && res.StatusCode == 0)
+                            return true;
+                        Log.Warning("关注列表校验Cookie未通过，status={StatusCode}，改用收藏列表校验", res?.StatusCode);
+                    }
+                    catch (Exception ex)
+                    {
+                        Log.Warning(ex, "关注列表校验Cookie异常，改用收藏列表校验");
+                    }
                 }
-                else
-                {
-                    var res = await SyncCollectVideos("0", "10", douyinCookie.Cookies);
-                    return res != null && res.StatusCode == 0;
-                }
+
+                var collectRes = await SyncCollectVideos("0", "10", douyinCookie.Cookies);
+                return collectRes != null && collectRes.StatusCode == 0;
             }
             catch (Exception ex)
             {

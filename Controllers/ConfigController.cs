@@ -232,10 +232,17 @@ namespace dy.net.Controllers
         [AllowAnonymous]
         public async Task<IActionResult> FastResetCookie([FromBody] DouyinCookieResetDto dto)
         {
-            var cookieValid = await httpClientService.CheckCookie(new DouyinCookie { Cookies = dto.cookie });
+            var cookie = DouyinWebSigner.SanitizeCookieString(dto?.cookie);
+            // 校验时复用该账号已保存的 secUserId（走关注列表校验）；没有时走收藏列表校验
+            var existing = string.IsNullOrWhiteSpace(dto?.id) ? null : await dyCookieService.GetByIdAsync(dto.id);
+            var cookieValid = await httpClientService.CheckCookie(new DouyinCookie
+            {
+                Cookies = cookie,
+                SecUserId = existing?.SecUserId
+            });
             if (!cookieValid)
                 return ApiResult.Fail("Cookie无效或已过期，请按照文档提示重新获取有效Cookie，不要使用插件获取cookie");
-            var result = await dyCookieService.FastResetCookie(dto.id, dto.cookie);
+            var result = await dyCookieService.FastResetCookie(dto.id, cookie);
          
             return result ? ApiResult.Success() : ApiResult.Fail("cookie设置失败");
         }
@@ -330,6 +337,7 @@ namespace dy.net.Controllers
                 return ApiResult.Fail(Message);
 
             RemoveCookieLineString(dyUserCookies);
+            dyUserCookies.SecUserId = DouyinWebSigner.NormalizeSecUserId(dyUserCookies.SecUserId);
 
             // 3. Cookie 有效性校验
             var cookieValid = await httpClientService.CheckCookie(dyUserCookies);
@@ -470,6 +478,7 @@ namespace dy.net.Controllers
         public async Task<IActionResult> AddOrUpdateAsync([FromBody] DouyinCookie dyUserCookies)
         {
             RemoveCookieLineString(dyUserCookies);
+            dyUserCookies.SecUserId = DouyinWebSigner.NormalizeSecUserId(dyUserCookies.SecUserId);
 
             var (pathValid, pathMessage) = ValidatePaths(dyUserCookies, requirePrimary: false);
             if (!pathValid)
@@ -510,9 +519,7 @@ namespace dy.net.Controllers
         {
             if (dyUserCookies != null && !string.IsNullOrWhiteSpace(dyUserCookies.Cookies))
             {
-                var s = dyUserCookies.Cookies.Replace("\\r\\n", "\r\n");
-                var ss = s.Trim(new char[] { '\r', '\n' });
-                dyUserCookies.Cookies = ss;
+                dyUserCookies.Cookies = DouyinWebSigner.SanitizeCookieString(dyUserCookies.Cookies);
             }
         }
 

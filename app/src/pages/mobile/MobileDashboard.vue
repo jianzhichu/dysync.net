@@ -312,6 +312,10 @@
                   <span class="full-sync-label">全量</span>
                   <a-switch v-model:checked="item.fullSync" size="small" @change="(checked) => handleSyncChange(item, checked)" :disabled="item.isSaving" />
                 </div>
+                <label v-if="item.openSync" class="full-sync-area">
+                  <span class="full-sync-label">原画</span>
+                  <a-switch v-model:checked="item.downloadOriginalQuality" size="small" @change="uploadSyncStatus(item)" :disabled="item.isSaving" :aria-label="`${item.uperName}原画下载`" />
+                </label>
               </div>
             </div>
           </div>
@@ -495,6 +499,7 @@ interface FollowItem {
   uperAvatar: string;
   fullSync: boolean;
   openSync: boolean;
+  downloadOriginalQuality: boolean;
   savePath?: string;
   isEditing: boolean;
   isSaving?: boolean;
@@ -916,6 +921,7 @@ const GetFollows = (isReset = false) => {
         // 格式化数据
         const formattedData = newData.map((item) => ({
           ...item,
+          downloadOriginalQuality: item.downloadOriginalQuality ?? false,
           isSaving: false,
           isEditing: item.isEditing ?? false,
           uperId: item.uperId || item.id,
@@ -1025,6 +1031,7 @@ const uploadSyncStatus = (item: FollowItem) => {
       Id: item.id,
       OpenSync: item.openSync,
       FullSync: item.fullSync,
+      DownloadOriginalQuality: item.downloadOriginalQuality,
       SavePath: item.savePath,
       uperId: item.uperId,
     })
