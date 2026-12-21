@@ -31,6 +31,7 @@ import { PageFooter, HeaderActions } from '@/components/layout';
 import Setting from './components/setting';
 import { LoginModal } from '@/pages/login';
 import { MyPersonal } from '@/pages/personal';
+import { appearanceColors } from '@/theme/appearance';
 import { configTheme, themeList } from '@/theme';
 import { ThemeProvider } from 'stepin';
 // logout,profile
@@ -46,7 +47,10 @@ const router = useRouter();
 // useMenuStore().getMenuList();
 
 const { navigation, useTabs, theme, contentClass } = storeToRefs(useSettingStore());
-const themeConfig = computed(() => themeList.find((item) => item.key === theme.value)?.config ?? {});
+const themeConfig = computed(() => ({
+  ...themeList.find(item => item.key === theme.value)?.config,
+  color: appearanceColors.value,
+}));
 
 const user = reactive({
   name: 'douyin',

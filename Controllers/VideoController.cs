@@ -684,6 +684,12 @@ namespace dy.net.Controllers
         /// 获取7天视频同步趋势数据（曲线图）
         /// </summary>
         /// <returns>7天图表数据列表</returns>
+        [HttpGet("tag-bubbles")]
+        public async Task<IActionResult> TagBubbles()
+        {
+            return ApiResult.Success(await douyinVideoService.GetTagBubbles());
+        }
+
         [HttpGet("chart/{day}")]
         public async Task<IActionResult> Chart([FromRoute] int day = 7)
         {

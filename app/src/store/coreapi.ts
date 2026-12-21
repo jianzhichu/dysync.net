@@ -142,6 +142,10 @@ export const useApiStore = defineStore('coreapi', () => {
     );
   }
   //视频曲线
+  function VideoTagBubbles() {
+    return http.request<any, Response<any>>('/api/video/tag-bubbles', 'get');
+  }
+
   async function VideoChart(day: number) {
     return http.request<any, Response<any>>(`/api/video/chart/${day}`, 'get').then(r => {
       return r;
@@ -758,6 +762,7 @@ export const useApiStore = defineStore('coreapi', () => {
 
   return {
     VideoChart,
+    VideoTagBubbles,
     BatchSaveCate,
     CatePageList,
     getVer,

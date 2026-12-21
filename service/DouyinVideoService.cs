@@ -565,8 +565,12 @@ namespace dy.net.service
         public async Task<List<VideoChartItemDto>> GetChartData(int day = 7)
         {
 
-            var date = DateTime.Now.AddDays(-day);
-            var list = await _dyCollectVideoRepository.GetListAsync(x => x.SyncTime > date);
+            var end = DateTime.Today.AddDays(1);
+            var start = end.AddDays(-day);
+            var list = await sqlSugarClient.Queryable<DouyinVideo>()
+                .Where(x => x.SyncTime >= start && x.SyncTime < end)
+                .Select(x => new { x.SyncTime, x.ViedoType, x.FileHash })
+                .ToListAsync();
 
             var resultData = list.GroupBy(x => x.SyncTime.ToString("yyyyMMdd")).Select(g => new VideoChartItemDto
             {
@@ -580,6 +584,26 @@ namespace dy.net.service
             }).OrderBy(x=>x.Date)
               .ToList();
             return resultData;
+        }
+
+        public async Task<object> GetTagBubbles()
+        {
+            var end = DateTime.Today.AddDays(1);
+            var start = end.AddDays(-30);
+            var rows = await sqlSugarClient.Queryable<DouyinVideo>()
+                .Where(v => v.SyncTime >= start && v.SyncTime < end && v.Tag1 != null && v.Tag1 != "")
+                .GroupBy(v => v.Tag1)
+                .Select(v => new
+                {
+                    v.Tag1,
+                    Count = SqlFunc.AggregateCount(v.Id),
+                    Bytes = SqlFunc.AggregateSum(v.FileSize)
+                }).ToListAsync();
+
+            return rows.Where(v => !string.IsNullOrWhiteSpace(v.Tag1))
+                .GroupBy(v => v.Tag1.Trim())
+                .Select(g => new { name = g.Key, count = g.Sum(v => v.Count), bytes = g.Sum(v => v.Bytes) })
+                .OrderByDescending(t => t.bytes).ThenBy(t => t.name).ToList();
         }
 
         /// <summary>

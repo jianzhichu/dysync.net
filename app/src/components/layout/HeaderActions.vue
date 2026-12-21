@@ -3,6 +3,7 @@
 const emits = defineEmits(['showSetting']);
 import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue';
 import { StepinHeaderAction } from 'stepin';
+import AppearanceMenu from './AppearanceMenu.vue';
 import DayNightSwitch from '@/components/switch/DayNightSwitch.vue';
 import { TagsOutlined, CopyOutlined, GithubOutlined } from '@ant-design/icons-vue';
 import Fullscreen from '../fullscreen/Fullscreen.vue';
@@ -372,6 +373,9 @@ const showGit = () => {
 <template>
   <StepinHeaderAction>
     <DayNightSwitch />
+  </StepinHeaderAction>
+  <StepinHeaderAction>
+    <AppearanceMenu />
   </StepinHeaderAction>
 
   <!-- 版本查看：改造为 Badge 包裹图标，实现气泡提示 -->

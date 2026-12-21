@@ -1,0 +1,61 @@
+html.aurora {
+  --dy-accent: #5046ff;
+  --dy-bg: #f5f7fc;
+  --dy-card: #fff;
+  --dy-text: #1c2133;
+  --dy-muted: #646c82;
+  --dy-border: #e5e8f1;
+  --dy-tint: #eeedff;
+  &.dark-mode {
+    --dy-accent: #a39aff;
+    --dy-bg: #101320;
+    --dy-card: #1b2033;
+    --dy-text: #f0f2fc;
+    --dy-muted: #b0b8d0;
+    --dy-border: #30384f;
+    --dy-tint: #333059;
+  }
+  #stepin-app {
+    .stepin-view, .stepin-layout-content, .stepin-view-main, .stepin-tabs-view-head {
+      background: var(--dy-bg);
+    }
+    .stepin-layout-side, .stepin-layout-header, .stepin-header, .stepin-router-menu {
+      background: var(--dy-card);
+      border-color: var(--dy-border);
+    }
+    .system-name { color:var(--dy-accent) !important; font-weight:650; }
+    .stepin-router-menu .ant-menu-item {
+      width:calc(100% - 16px);
+      margin-inline:8px;
+      border-radius:10px;
+      &::after { display:none; }
+      &.ant-menu-item-selected, &:hover {
+        color:var(--dy-accent);
+        background:var(--dy-tint);
+      }
+    }
+    .ant-tabs-tab-active .ant-tabs-tab-btn { color:var(--dy-accent); }
+  }
+  .ant-btn, .ant-input, .ant-input-affix-wrapper, .ant-picker,
+  .ant-pagination-item, .ant-select:not(.ant-select-customize-input) .ant-select-selector {
+    border-radius:8px;
+  }
+  .ant-btn-primary:not([disabled]):not(.ant-btn-dangerous) {
+    background:#5046ff;
+    border-color:#5046ff;
+    color:white;
+    box-shadow:none;
+    &:hover { background:#635aff; }
+  }
+  .ant-card, .ant-modal-content, .ant-popover-inner, .ant-message-notice-content,
+  .ant-table, .ant-drawer-content, .ant-notification-notice {
+    border-radius:14px;
+    background:var(--dy-card);
+    border-color:var(--dy-border);
+    color:var(--dy-text);
+  }
+  .ant-modal-header, .ant-drawer-header { border-radius:14px 14px 0 0; background:var(--dy-card); }
+  .ant-table-thead > tr > th { background:var(--dy-bg); color:var(--dy-muted); }
+  .ant-table-tbody > tr > td { border-color:var(--dy-border); }
+  .ant-table-tbody > tr:hover > td { background:var(--dy-tint); }
+}

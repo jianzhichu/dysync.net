@@ -1,17 +1,35 @@
 <template>
-  <div class="stats-dashboard">
+  <div class="stats-dashboard" :class="{ modern: aurora }">
     <div class="dashboard-container">
-      <!-- 左侧近10天同步趋势图 + 右侧核心统计概览 -->
+      <AuroraOverview v-if="aurora" :total="totalVideos" :size="fileSizeTotal" :categories="categories" />
+      <!-- 左侧近30天同步趋势图 + 右侧核心统计概览 -->
       <section class="stats-overview">
         <div class="chart-card secondary-card main-card stats-right">
-          <div class="chart-container" ref="chartRef"></div>
+          <div v-show="!bubbleMode" class="chart-container" ref="chartRef"></div>
+          <TagBubbleChart v-if="bubbleMode" :data="bubbleData" :status="bubbleStatus" />
+          <div v-if="aurora" class="chart-options">
+            <button :aria-pressed="bubbleMode" @click="bubbleMode = true">气泡图</button>
+            <button :aria-pressed="!bubbleMode" @click="bubbleMode = false">趋势图</button>
+          </div>
+          <a-button v-else type="text" shape="circle" class="fullscreen-btn switch-chart"
+            :title="switchTitle" :aria-label="switchTitle" @click="bubbleMode = !bubbleMode">
+            <LineChartOutlined v-if="bubbleMode" />
+            <DotChartOutlined v-else />
+          </a-button>
           <a-button type="text" shape="circle" class="fullscreen-btn" @click="openFullChart">
             <fullscreen-outlined />
           </a-button>
         </div>
 
         <!-- 右侧统计卡片（33%） -->
-        <div class="stat-card primary-card main-card stats-left">
+        <div v-if="aurora" class="category-list">
+          <strong>分类明细</strong>
+          <div v-for="item in categories" :key="item.name" class="category-row">
+            <i :style="{ background: item.color }"></i>{{ item.name }}
+            <b>{{ item.count.toLocaleString() }}</b><span>{{ item.size }} GiB</span>
+          </div>
+        </div>
+        <div v-else class="stat-card primary-card main-card stats-left">
           <div class="stat-header">
             <div class="main-stat-item total-videos-item">
               <span class="stat-meta">视频总数</span>
@@ -115,19 +133,21 @@
 
         <div class="stats-content">
           <div class="authors-grid">
-            <div class="author-card" v-for="author in authors" :key="`${author.uperId || ''}-${author.name}`">
+            <div class="author-card" v-for="(author, index) in authors" :key="`${author.uperId || ''}-${author.name}`">
+              <span v-if="aurora" class="rank">{{ String(index + 1).padStart(2, '0') }}</span>
               <div class="author-info-row">
                 <div class="author-avatar author-open-link" role="link" tabindex="0" @click.stop="openAuthorFeed(author)" @dblclick.stop @keydown.enter.stop="openAuthorFeed(author)">
                   <img :src="author.icon" alt="作者头像" />
                 </div>
                 <div class="author-info">
                   <h3 class="author-name author-open-link" role="button" tabindex="0" title="双击删除该作者所有视频" @dblclick.stop="handleDeleteItem(author)" @keydown.enter.stop="handleDeleteItem(author)">{{ author.name }}</h3>
-                  <p class="author-stats">同步数量: {{ author.count }}</p>
+                  <p v-if="!aurora" class="author-stats">同步数量: {{ author.count }}</p>
                 </div>
               </div>
               <div class="author-progress">
-                <div class="progress-bar" :style="{ width: `${totalVideos > 0 ? (author.count / totalVideos) * 100 : 0}%` }"></div>
+                <div class="progress-bar" :style="{ width: `${author.count / (aurora ? maxCount : (totalVideos || 1)) * 100}%` }"></div>
               </div>
+              <b v-if="aurora">{{ author.count }}</b>
             </div>
           </div>
           <div ref="authorLoadMoreRef" class="author-load-more">
@@ -141,20 +161,50 @@
     </div>
 
     <!-- 新增：全屏图表模态窗口 -->
-    <a-modal v-model:visible="showFullChartModal" title="近30天同步曲线图" width="80%" destroyOnClose @resize="handleFullChartResize" @cancel="destroyFullChart">
-      <!-- 新增内联样式，强制设置宽高 -->
-      <div class="full-chart-container" ref="fullChartRef" style="width: 100%; height: 400px; min-height: 400px; background: #fff;"></div>
+    <a-modal v-model:visible="showFullChartModal" :title="bubbleMode ? '分类同步气泡图' : '近30天同步曲线图'" width="80%" destroyOnClose @resize="handleFullChartResize" @cancel="destroyFullChart">
+      <div class="expanded-chart">
+        <TagBubbleChart v-if="bubbleMode" :data="bubbleData" :status="bubbleStatus" expanded />
+        <div v-else class="full-chart-container" ref="fullChartRef"></div>
+        <a-button type="text" shape="circle" class="fullscreen-btn switch-chart"
+          :title="switchTitle" :aria-label="switchTitle" @click="bubbleMode = !bubbleMode">
+          <LineChartOutlined v-if="bubbleMode" />
+          <DotChartOutlined v-else />
+        </a-button>
+      </div>
     </a-modal>
   </div>
 </template>
 
 <script lang="ts" setup>
-import { ref, onMounted, onUnmounted, watch, nextTick } from 'vue';
+import { computed, ref, onMounted, onUnmounted, watch, nextTick } from 'vue';
 import { useApiStore } from '@/store';
 import { useRouter } from 'vue-router';
 import { message, Modal } from 'ant-design-vue';
 import * as echarts from 'echarts';
-import { FullscreenOutlined } from '@ant-design/icons-vue'; // 确保导入图标
+import { FullscreenOutlined, DotChartOutlined, LineChartOutlined } from '@ant-design/icons-vue';
+import { aurora, dark } from '@/theme/appearance';
+import AuroraOverview from './AuroraOverview.vue';
+import TagBubbleChart from './TagBubbleChart.vue';
+
+const bubbleMode = ref(true);
+const bubbleData = ref<{ name: string; count: number; bytes: number }[]>();
+const bubbleStatus = ref('');
+watch(bubbleMode, async (active, _, onCleanup) => {
+  if (!active) return;
+  let stale = false;
+  onCleanup(() => { stale = true; });
+  bubbleStatus.value = '加载中…';
+  try {
+    const res = await useApiStore().VideoTagBubbles();
+    if (stale) return;
+    if (res.code !== 0) throw new Error(res.message);
+    bubbleData.value = res.data;
+    bubbleStatus.value = res.data.length ? '' : '该时段暂无带标签的同步记录';
+  } catch {
+    if (!stale) bubbleStatus.value = '加载失败，请刷新页面重试';
+  }
+}, { immediate: true });
+const switchTitle = computed(() => bubbleMode.value ? '切换到同步折线图' : '切换到分类气泡图');
 
 // 类型接口不变
 interface Author {
@@ -193,7 +243,17 @@ const graphicVideoSize = ref<string>('0.00');
 const videoMixSize = ref<string>('0.00');
 const videoSeriesSize = ref<string>('0.00');
 
+const categories = computed(() => [
+  { name: '我收藏的', count: collectCount.value, size: collectSize.value, color: '#635aff' },
+  { name: '我关注的', count: followCount.value, size: followSize.value, color: '#20c6bc' },
+  { name: '图文视频', count: graphicVideoCount.value, size: graphicVideoSize.value, color: '#ff8266' },
+  { name: '我喜欢的', count: favoriteCount.value, size: favoriteSize.value, color: '#f66ba2' },
+  { name: '合集', count: mixCount.value, size: videoMixSize.value, color: '#ffb64c' },
+  { name: '短剧', count: seriesCount.value, size: videoSeriesSize.value, color: '#45aff5' },
+]);
+
 const authors = ref<Author[]>([]);
+const maxCount = computed(() => authors.value.reduce((max, item) => Math.max(max, item.count), 1));
 const router = useRouter();
 const AUTHOR_PAGE_SIZE = 30;
 const authorPageIndex = ref(0);
@@ -205,9 +265,7 @@ let authorObserver: IntersectionObserver | null = null;
 const chartRef = ref<HTMLDivElement | null>(null);
 let chartInstance: echarts.ECharts | null = null;
 const syncData = ref<SyncDataItem[]>([]);
-const syncFullData = ref<SyncDataItem[]>([]);
-const MAIN_CHART_DAYS = 10;
-const FULL_CHART_DAYS = 30;
+const CHART_DAYS = 30;
 
 // 新增：全屏图表相关变量
 const showFullChartModal = ref<boolean>(false); // 控制模态窗口显示
@@ -221,26 +279,11 @@ defineOptions({
 //获取chart数据
 const generateSyncData = () => {
   useApiStore()
-    .VideoChart(MAIN_CHART_DAYS)
+    .VideoChart(CHART_DAYS)
     .then((res) => {
       if (res.code === 0) {
         syncData.value = res.data;
         initChart();
-      }
-    })
-    .catch((r) => {
-      console.log(r);
-    });
-};
-
-//获取chart数据
-const getFullSyncData = () => {
-  useApiStore()
-    .VideoChart(FULL_CHART_DAYS)
-    .then((res) => {
-      if (res.code === 0) {
-        syncFullData.value = res.data;
-        initFullChart();
       }
     })
     .catch((r) => {
@@ -392,56 +435,41 @@ const getChartOption = (data: SyncDataItem[]): echarts.EChartsOption => {
 
 // 原有方法：初始化普通图表
 const initChart = () => {
-  if (!chartRef.value) return;
+  if (!chartRef.value || bubbleMode.value) return;
   if (chartInstance) chartInstance.dispose();
 
   chartInstance = echarts.init(chartRef.value);
   const option = getChartOption(syncData.value);
   chartInstance.setOption(option);
 
-  const resizeHandler = () => chartInstance?.resize();
-  window.addEventListener('resize', resizeHandler);
-  onUnmounted(() => {
-    window.removeEventListener('resize', resizeHandler);
-    chartInstance?.dispose();
-    chartInstance = null;
-  });
 };
+
+watch(dark, () => {
+  if (!bubbleMode.value) {
+    const option = getChartOption(syncData.value);
+    chartInstance?.setOption(option);
+    fullChartInstance?.setOption({ xAxis: option.xAxis, yAxis: option.yAxis, legend: option.legend });
+  }
+}, { flush: 'post' });
+
+watch(bubbleMode, (active) => {
+  if (active) return;
+  if (chartInstance) chartInstance.resize();
+  else generateSyncData();
+}, { flush: 'post' });
+
+const chartObserver = new ResizeObserver(() => {
+  if (!bubbleMode.value) chartInstance?.resize();
+});
 // 新增：打开全屏图表窗口
 const openFullChart = () => {
   showFullChartModal.value = true;
 };
-// 新增：初始化全屏图表
-// 重写 initFullChart 函数（增加更多日志和容错）
-const initFullChart = async () => {
-  console.log('进入initFullChart函数');
-  await nextTick(); // 等待模态窗口DOM渲染完成
-
-  // 增加日志排查
-  console.log('fullChartRef是否存在：', !!fullChartRef.value);
-  console.log('syncData是否有数据：', syncData.value.length);
-
-  if (!fullChartRef.value) {
-    console.error('全屏图表容器不存在');
-    return;
-  }
-
-  if (syncData.value.length === 0) {
-    console.error('同步数据为空');
-    return;
-  }
-
-  console.log('开始初始化全屏图表');
-  // 销毁已有实例
-  if (fullChartInstance) {
-    fullChartInstance.dispose();
-    fullChartInstance = null;
-  }
-
+const initFullChart = (el: HTMLDivElement) => {
   try {
     // 初始化全屏图表
-    fullChartInstance = echarts.init(fullChartRef.value);
-    const option = getChartOption(syncFullData.value);
+    fullChartInstance = echarts.init(el);
+    const option = getChartOption(syncData.value);
     // 调整全屏图表的网格和字号，优化显示效果
     option.grid = {
       left: '4%',
@@ -465,7 +493,6 @@ const initFullChart = async () => {
 
     fullChartInstance.setOption(option);
     fullChartInstance.resize(); // 强制调整大小
-    console.log('全屏图表初始化成功');
   } catch (error) {
     console.error('全屏图表初始化失败：', error);
   }
@@ -482,30 +509,19 @@ const destroyFullChart = () => {
   fullChartInstance = null;
 };
 
-// 监听暗黑模式切换
-// watch(
-//   () => document.documentElement.classList.contains('dark-mode'),
-//   () => initChart(),
-//   { immediate: true }
-// );
+watch([fullChartRef, showFullChartModal, syncData], ([el, open], _, cleanup) => {
+  if (!el || !open || bubbleMode.value) return;
+  initFullChart(el);
+  const observer = new ResizeObserver(handleFullChartResize);
+  observer.observe(el);
+  cleanup(() => {
+    observer.disconnect();
+    destroyFullChart();
+  });
+}, { flush: 'post' });
 
-// 在脚本中添加（放在onMounted之前）
-watch(
-  () => showFullChartModal.value,
-  async (isOpen) => {
-    if (isOpen) {
-      console.log('弹窗已打开，准备初始化全屏图表');
-      getFullSyncData();
-    } else {
-      destroyFullChart(); // 弹窗关闭时销毁图表
-    }
-  },
-  { immediate: false }
-);
-
-// 加载主图近10天数据
 onMounted(async () => {
-  generateSyncData();
+  if (chartRef.value) chartObserver.observe(chartRef.value);
   await Promise.all([loadDashboardData(), loadAuthors(true)]);
   await nextTick();
   authorObserver = new IntersectionObserver(
@@ -519,6 +535,8 @@ onMounted(async () => {
 
 // 新增：窗口关闭时销毁全屏图表
 onUnmounted(() => {
+  chartObserver.disconnect();
+  chartInstance?.dispose();
   authorObserver?.disconnect();
   authorObserver = null;
   destroyFullChart();
@@ -627,25 +645,29 @@ const handleDeleteItem = (item: Author) => {
 /* 左侧图表约67%，右侧统计约33% */
 .stats-overview {
   display: grid;
-  grid-template-columns: 2fr 1fr;
+  grid-template-columns: minmax(0, 2fr) minmax(344px, 1fr);
+  align-items: stretch;
   gap: 8px;
   margin-bottom: 20px;
 }
 .stats-left {
+  container-type: inline-size;
   padding: 10px 25px !important; /* 复用原统计卡片的padding */
-  height: 100%;
+  min-width: 0;
   display: flex;
   flex-direction: column;
 }
 .stats-right {
   padding: 10px 20px; /* 复用原图表卡片的padding */
-  height: 100%;
+  min-width: 0;
+  min-height: clamp(310px, 36vh, 400px);
   display: flex;
   flex-direction: column;
   position: relative; /* 新增：为全屏按钮提供定位容器 */
 }
 .chart-container {
-  flex: 1;
+  flex: 1 1 0;
+  contain: size;
   width: 100%;
   min-height: 220px;
   padding-right: 40px; /* 新增：给右侧留出按钮空间，避免覆盖 */
@@ -659,7 +681,8 @@ const handleDeleteItem = (item: Author) => {
 }
 .stat-subitems {
   display: grid;
-  grid-template-columns: repeat(2, 1fr);
+  grid-auto-rows: 1fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 6px;
   padding-top: 8px;
   border-top: 1px solid #d0d0d0;
@@ -736,7 +759,6 @@ const handleDeleteItem = (item: Author) => {
   border-top: 4px solid #4caf50;
 }
 .main-card:hover {
-  transform: translateY(-4px);
   box-shadow: 0 12px 35px rgba(0, 0, 0, 0.12);
   border-color: #d0d0d0;
 }
@@ -812,6 +834,17 @@ const handleDeleteItem = (item: Author) => {
   font-size: 11px;
   color: #999999;
   margin: 0 1px;
+}
+@container (max-width: 410px) {
+  .stat-value { font-size: clamp(20px, 8cqi, 30px); }
+  .subitem {
+    display: grid;
+    grid-template-columns: 22px minmax(0, 1fr);
+    row-gap: 2px;
+    align-content: center;
+  }
+  .subitem-icon { grid-row: span 2; }
+  .subitem-value { flex-wrap: wrap; }
 }
 .detailed-stats {
   background: #f5f5f5;
@@ -1039,6 +1072,8 @@ html.dark-mode .author-progress {
 }
 
 /* 新增：全屏按钮样式 */
+.expanded-chart { position: relative; padding-right: 36px; }
+.full-chart-container { height: 60vh; min-height: 460px; }
 .fullscreen-btn {
   position: absolute;
   top: 5px;
@@ -1056,6 +1091,10 @@ html.dark-mode .author-progress {
   transition: all 0.2s ease;
 }
 
+.fullscreen-btn.switch-chart {
+  top: auto !important;
+  bottom: 5px;
+}
 .fullscreen-btn:hover {
   background-color: #f5f5f5;
   color: #2196f3;
@@ -1262,6 +1301,64 @@ html.dark-mode .fullscreen-btn:hover {
     background: rgba(40, 40, 65, 0.7) !important;
     border-color: rgba(255, 255, 255, 0.08) !important;
   }
+}
+
+.modern.stats-dashboard {
+  container-type:inline-size;
+  color:var(--dy-text);
+  background:var(--dy-bg);
+  font-variant-numeric:tabular-nums;
+}
+.modern .chart-options {
+  display:flex; align-self:center; gap:3px; padding:3px;
+  background:var(--dy-bg); border-radius:9px; margin-top:6px;
+}
+.chart-options button {
+  border:0; padding:4px 14px; border-radius:7px; color:var(--dy-muted);
+  background:transparent; cursor:pointer; font-size:13px;
+}
+.chart-options button[aria-pressed=true] { color:white; background:#5046ff; }
+.modern .stats-overview { gap:16px; margin-bottom:16px; }
+.modern .stats-right, .modern .category-list, .modern .detailed-stats {
+  padding:20px;
+  border:1px solid var(--dy-border);
+  border-radius:16px;
+  background:var(--dy-card);
+  box-shadow:none;
+}
+.modern .category-list { display:grid; gap:6px; font-size:16px; }
+.category-row { display:flex; align-items:center; gap:10px; font-size:14px; border-bottom:1px solid var(--dy-border); min-height:38px; }
+.category-row:last-child { border:0; }
+.category-row i { width:9px; height:9px; border-radius:50%; }
+.category-row b { margin-left:auto; }
+.category-row span { width:90px; text-align:right; color:var(--dy-muted); font-size:13px; }
+.modern .section-title, .modern .author-name { color:var(--dy-text); }
+.modern .stats-header { margin-bottom:12px; }
+.modern .authors-grid { grid-template-columns:repeat(2,minmax(0,1fr)); gap:0 36px; }
+.modern .author-card {
+  display:grid;
+  grid-template-columns:32px minmax(0,1.4fr) 1fr auto;
+  align-items:center;
+  background:transparent;
+  box-shadow:none;
+  border-bottom:1px solid var(--dy-border);
+  padding:12px 4px;
+  border-radius:0;
+  transform:none;
+}
+.modern .rank { background:var(--dy-tint); color:var(--dy-accent); font-size:12px; text-align:center; border-radius:6px; padding:3px; }
+.modern .author-avatar { width:34px; height:34px; }
+.modern .author-info, .modern .author-info-row { min-width:0; }
+.modern .author-name { font-size:14px; white-space:nowrap; text-overflow:ellipsis; overflow:hidden; }
+.modern .author-progress { background:var(--dy-tint); }
+.modern .progress-bar { background:var(--dy-accent); }
+@container (max-width: 840px) {
+  .modern .stats-overview, .modern .authors-grid { grid-template-columns:minmax(0,1fr); }
+  .modern .category-list, .modern .stats-right, .modern .detailed-stats { padding:12px; }
+}
+@container (max-width: 420px) {
+  .modern .author-card { grid-template-columns:26px minmax(0,1fr) auto; }
+  .modern .author-progress { display:none; }
 }
 </style>
 

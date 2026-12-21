@@ -1,104 +1,25 @@
-<script lang="ts" setup>
-import { PropType, watch, computed } from 'vue';
-import useModelValue from '@/utils/useModelValue';
-import cloneDeep from 'lodash/cloneDeep';
-import { storeToRefs } from 'pinia';
-import { useThemeStore, ThemeProvider } from 'stepin/es/theme-provider';
+<script setup lang="ts">
+import { computed } from 'vue';
+import { mode, dark } from '@/theme/appearance';
 
-export type Type = 'day' | 'night';
-
-const props = defineProps({
-  value: { type: String as PropType<Type> },
-  nightColor: { type: String, default: '#1a1a2e' },
-});
-
-const emit = defineEmits<{
-  (e: 'update:value', value: Type): void;
-}>();
-
-const STORAGE_KEY = 'theme-mode';
-
-const getInitialValue = () => {
-  if (typeof window !== 'undefined') {
-    const cachedValue = localStorage.getItem(STORAGE_KEY);
-    if (cachedValue === 'day' || cachedValue === 'night') {
-      return cachedValue;
-    }
-  }
-  return props.value || 'day';
-};
-
-const { value: _value } = useModelValue(
-  () => props.value,
-  (val) => emit('update:value', val),
-  getInitialValue()
-);
-
-const switcher: { [key in Type]: Type } = {
-  day: 'night',
-  night: 'day',
-};
-
-const { theme } = storeToRefs(useThemeStore());
-let cachedMiddleColors = {};
-
-// --- 修正点 1: 函数定义移到 watch 之前 ---
-const updateHtmlClass = (mode: Type) => {
-  const html = document.documentElement;
-  if (mode === 'night') {
-    html.classList.add('dark-mode');
-  } else {
-    html.classList.remove('dark-mode');
-  }
-};
-
-// 监听 theme bg-base 变化，用于同步外部修改
-watch(
-  () => theme.value?.color?.middle?.['bg-base'],
-  (newBgColor) => {
-    if (newBgColor) {
-      if (newBgColor === props.nightColor) {
-        _value.value = 'night';
-      } else {
-        _value.value = 'day';
-      }
-    }
-  }
-);
-
-// --- 修正点 2: watch 现在可以安全地调用 updateHtmlClass ---
-watch(
-  _value,
-  (newMode) => {
-    // console.log('mode switched to:', newMode);
-    if (typeof window !== 'undefined') {
-      localStorage.setItem(STORAGE_KEY, newMode);
-    }
-    updateHtmlClass(newMode);
-  },
-  { immediate: true }
-);
-
-// --- 修正点 3: 惰性缓存白天模式颜色 ---
-const colorCfg = computed(() => {
-  if (_value.value === 'day') {
-    if (Object.keys(cachedMiddleColors).length === 0) {
-      cachedMiddleColors = cloneDeep(theme.value?.color?.middle || {});
-    }
-    return { middle: cachedMiddleColors };
-  }
-  return { middle: { 'bg-base': props.nightColor } };
-});
+const _value = computed(() => dark.value ? 'night' : 'day');
+function toggle() {
+  mode.value = dark.value ? 'day' : 'night';
+}
 </script>
 
 <template>
-  <ThemeProvider is-root :color="colorCfg">
-    <div @click="() => (_value = switcher[_value])" class="bg-fill-2 day-night-switch hover:border-border relative border-border-2 text-lg rounded-full border border-solid flex items-center">
+    <div role="switch" aria-label="深色模式" :aria-checked="dark" tabindex="0"
+      @keydown.enter.prevent="toggle" @keydown.space.prevent="toggle" @click="toggle" class="bg-fill-2 day-night-switch hover:border-border relative border-border-2 text-lg rounded-full border border-solid flex items-center">
       <div :class="`spot transition-[left] duration-300 h-full absolute rounded-full bg-container ${_value}`"></div>
-      <IconFont :class="`day-night-switch-item ${_value === 'day' ? 'checked' : ''}`" name="icon-sun" />
-      <IconFont :class="`day-night-switch-item ${_value === 'night' ? 'checked' : ''}`" name="icon-moono" />
+      <svg class="day-night-switch-item" :class="{ checked: !dark }" viewBox="0 0 24 24" aria-hidden="true">
+        <circle cx="12" cy="12" r="6" />
+        <path d="M12 1v2m0 18v2M1 12h2m18 0h2M4 4l1.5 1.5m13 13L20 20M4 20l1.5-1.5m13-13L20 4" />
+      </svg>
+      <svg class="day-night-switch-item" :class="{ checked: dark }" viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M21 14A9 9 0 0 1 10 3a9.2 9.2 0 1 0 11 11Z" />
+      </svg>
     </div>
-  </ThemeProvider>
 </template>
 
 <style scoped lang="less">
@@ -114,6 +35,11 @@ const colorCfg = computed(() => {
   }
 
   &-item {
+    width: 24px;
+    height: 24px;
+    stroke: currentColor;
+    stroke-width: 1.6;
+    fill: none;
     @apply z-20 bg-transparent p-xxs rounded-full text-disabled ~"last:ml-[2px]";
     &.checked {
       @apply text-text;
