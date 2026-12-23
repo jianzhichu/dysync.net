@@ -28,10 +28,9 @@ namespace dy.net.service
             var statistic = await _db.Queryable<DouyinVideoStatistic>()
                     .Where(x => x.Id == GlobalStatisticId)
                     .FirstAsync();
-            if (statistic == null || statistic.SchemaVersion != CurrentSchemaVersion)
+            if (statistic == null && !await _db.Queryable<DouyinVideo>().AnyAsync())
             {
-                Log.Information("视频增量统计需要初始化或升级，当前版本 {CurrentVersion}，目标版本 {TargetVersion}，开始从视频表重建",
-                    statistic?.SchemaVersion ?? 0, CurrentSchemaVersion);
+                // 空库可以直接初始化。已有视频的历史统计由设置页手动重建。
                 await RebuildAsync();
             }
         }
@@ -56,6 +55,7 @@ namespace dy.net.service
                 .Select(x => new CategoryAggregate
                 {
                     Name = x.Tag1,
+                    FileSize = SqlFunc.AggregateSum(SqlFunc.IIF(x.FileSize > 0, x.FileSize, 0)),
                     VideoCount = SqlFunc.AggregateCount(x.Id)
                 })
                 .ToListAsync();
@@ -86,6 +86,7 @@ namespace dy.net.service
             {
                 Id = GlobalStatisticId,
                 SchemaVersion = CurrentSchemaVersion,
+                CategorySizeVersion = 1,
                 VideoCount = typeRows.Sum(x => x.VideoCount),
                 TotalFileSize = typeRows.Sum(x => x.FileSize),
                 UpdatedAt = DateTime.UtcNow
@@ -100,7 +101,8 @@ namespace dy.net.service
                 {
                     CategoryKey = GetStableKey("category", x.Key),
                     Name = x.Key,
-                    VideoCount = x.Sum(y => y.VideoCount)
+                    VideoCount = x.Sum(y => y.VideoCount),
+                    TotalFileSize = x.Sum(y => y.FileSize)
                 })
                 .Where(x => x.VideoCount > 0)
                 .ToList();
@@ -178,11 +180,30 @@ namespace dy.net.service
             foreach (var video in newList)
                 ApplyVideoDelta(global, categoryDeltas, authorDeltas, video, 1);
 
-            global.CategoryCount += await ApplyCategoryDeltasAsync(categoryDeltas);
+            global.CategoryCount += await ApplyCategoryDeltasAsync(categoryDeltas, global.CategorySizeVersion == 1);
             global.AuthorCount += await ApplyAuthorDeltasAsync(authorDeltas);
             global.UpdatedAt = DateTime.UtcNow;
             ValidateGlobal(global);
             await _db.Updateable(global).ExecuteCommandAsync();
+        }
+
+        public async Task<bool> IsCategorySizeReadyAsync()
+        {
+            var global = await _db.Queryable<DouyinVideoStatistic>()
+                .Where(x => x.Id == GlobalStatisticId).FirstAsync();
+            return global?.CategorySizeVersion == 1;
+        }
+
+        public async Task<object> GetAllTagBubblesAsync()
+        {
+            var global = await _db.Queryable<DouyinVideoStatistic>().Where(x => x.Id == GlobalStatisticId).FirstAsync();
+            if (global?.CategorySizeVersion != 1)
+                throw new InvalidOperationException("全量分类统计尚未准备，请在系统配置中点击重建视频统计");
+            var rows = await _db.Queryable<DouyinVideoCategoryStatistic>()
+                .OrderBy(x => x.TotalFileSize, OrderByType.Desc)
+                .OrderBy(x => x.Name, OrderByType.Asc)
+                .ToListAsync();
+            return rows.Select(x => new { name = x.Name, count = x.VideoCount, bytes = x.TotalFileSize ?? 0 }).ToList();
         }
 
         public async Task<VideoStaticsDto> GetStaticsAsync()
@@ -190,7 +211,7 @@ namespace dy.net.service
             await EnsureInitializedAsync();
             var global = await _db.Queryable<DouyinVideoStatistic>()
                 .Where(x => x.Id == GlobalStatisticId)
-                .FirstAsync() ?? new DouyinVideoStatistic();
+                .FirstAsync() ?? throw new InvalidOperationException("视频统计尚未初始化，请在系统配置中点击重建视频统计");
             var categories = await _db.Queryable<DouyinVideoCategoryStatistic>()
                 .OrderBy(x => x.VideoCount, OrderByType.Desc)
                 .OrderBy(x => x.Name, OrderByType.Asc)
@@ -222,19 +243,26 @@ namespace dy.net.service
             };
         }
 
+        public Task<long> GetMaximumAuthorCountAsync() =>
+            _db.Queryable<DouyinVideoAuthorStatistic>()
+                .OrderBy(x => x.VideoCount, OrderByType.Desc)
+                .Select(x => x.VideoCount)
+                .FirstAsync();
+
         public async Task<(List<VideoStaticsItemDto> list, int totalCount)> GetAuthorsPagedAsync(
             int pageIndex,
             int pageSize,
-            string keyword = null)
+            string keyword = null,
+            bool descending = true)
         {
             await EnsureInitializedAsync();
             var query = _db.Queryable<DouyinVideoAuthorStatistic>()
                 .WhereIF(!string.IsNullOrWhiteSpace(keyword), x => x.Name.Contains(keyword));
             var totalCount = await query.CountAsync();
-            var rows =await _db.Queryable<DouyinVideoAuthorStatistic>()
-                .WhereIF(!string.IsNullOrWhiteSpace(keyword), x => x.Name.Contains(keyword))
-                .OrderBy(x => x.VideoCount, OrderByType.Desc)
+            var rows = await query
+                .OrderBy(x => x.VideoCount, descending ? OrderByType.Desc : OrderByType.Asc)
                 .OrderBy(x => x.Name, OrderByType.Asc)
+                .OrderBy(x => x.AuthorKey, OrderByType.Asc)
                 .Skip((pageIndex - 1) * pageSize)
                 .Take(pageSize)
                 .ToListAsync();
@@ -248,7 +276,7 @@ namespace dy.net.service
             }).ToList(), totalCount);
         }
 
-        private async Task<long> ApplyCategoryDeltasAsync(Dictionary<string, DimensionDelta> deltas)
+        private async Task<long> ApplyCategoryDeltasAsync(Dictionary<string, DimensionDelta> deltas, bool sizeReady)
         {
             if (deltas.Count == 0)
                 return 0;
@@ -272,11 +300,15 @@ namespace dy.net.service
                     {
                         CategoryKey = pair.Key,
                         Name = pair.Value.Name,
-                        VideoCount = pair.Value.Count
+                        VideoCount = pair.Value.Count,
+                        TotalFileSize = sizeReady ? pair.Value.Bytes : 0
                     });
                     continue;
                 }
 
+                if (sizeReady) row.TotalFileSize = (row.TotalFileSize ?? 0) + pair.Value.Bytes;
+                if (row.TotalFileSize < 0)
+                    throw new InvalidOperationException($"分类大小统计出现负数：{pair.Key}");
                 row.VideoCount += pair.Value.Count;
                 if (row.VideoCount < 0)
                     throw new InvalidOperationException($"分类统计出现负数：{pair.Key}");
@@ -369,7 +401,7 @@ namespace dy.net.service
 
             var categoryName = NormalizeCategory(video.Tag1);
             AddDimensionDelta(categoryDeltas, GetStableKey("category", categoryName), direction,
-                categoryName, null, null);
+                categoryName, null, null, sizeDelta);
 
             if (!string.IsNullOrWhiteSpace(video.AuthorId) || !string.IsNullOrWhiteSpace(video.Author))
             {
@@ -416,7 +448,8 @@ namespace dy.net.service
             long count,
             string name,
             string icon,
-            string uperId)
+            string uperId,
+            long bytes = 0)
         {
             if (!deltas.TryGetValue(key, out var delta))
             {
@@ -424,6 +457,7 @@ namespace dy.net.service
                 deltas[key] = delta;
             }
             delta.Count += count;
+            delta.Bytes += bytes;
             if (count > 0)
             {
                 delta.Name = name;
@@ -466,6 +500,7 @@ namespace dy.net.service
 
         private sealed class DimensionDelta
         {
+            public long Bytes { get; set; }
             public long Count { get; set; }
             public string Name { get; set; }
             public string Icon { get; set; }
@@ -481,6 +516,7 @@ namespace dy.net.service
 
         private sealed class CategoryAggregate
         {
+            public long FileSize { get; set; }
             public string Name { get; set; }
             public long VideoCount { get; set; }
         }

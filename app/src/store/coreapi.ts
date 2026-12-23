@@ -128,9 +128,9 @@ export const useApiStore = defineStore('coreapi', () => {
     });
   }
   // 视频作者统计分页
-  async function VideoAuthorStatics(pageIndex: number, pageSize: number) {
+  async function VideoAuthorStatics(pageIndex: number, pageSize: number, descending = true) {
     return http.request<any, Response<any>>(
-      `/api/video/statics/authors?pageIndex=${pageIndex}&pageSize=${pageSize}`,
+      `/api/video/statics/authors?pageIndex=${pageIndex}&pageSize=${pageSize}&descending=${descending}`,
       'get'
     );
   }
@@ -142,8 +142,8 @@ export const useApiStore = defineStore('coreapi', () => {
     );
   }
   //视频曲线
-  function VideoTagBubbles() {
-    return http.request<any, Response<any>>('/api/video/tag-bubbles', 'get');
+  function VideoTagBubbles(days = 0) {
+    return http.request<any, Response<any>>(`/api/video/tag-bubbles?days=${days}`, 'get');
   }
 
   async function VideoChart(day: number) {

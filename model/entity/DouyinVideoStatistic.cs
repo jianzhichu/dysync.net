@@ -12,6 +12,10 @@ namespace dy.net.model.entity
         public string Id { get; set; }
 
         public int SchemaVersion { get; set; }
+        // 旧表新增字段必须允许 NULL，避免 PostgreSQL 对已有行的 NOT NULL 校验阻止启动。
+        // NULL 与 0 均表示等待设置页手动重建。
+        [SugarColumn(IsNullable = true)]
+        public int? CategorySizeVersion { get; set; }
         public long VideoCount { get; set; }
         public long AuthorCount { get; set; }
         public long CategoryCount { get; set; }
@@ -47,6 +51,9 @@ namespace dy.net.model.entity
         public string Name { get; set; }
 
         public long VideoCount { get; set; }
+        // 历史记录在手动重建前允许为空，查询和增量计算按 0 处理。
+        [SugarColumn(IsNullable = true)]
+        public long? TotalFileSize { get; set; }
     }
 
     /// <summary>

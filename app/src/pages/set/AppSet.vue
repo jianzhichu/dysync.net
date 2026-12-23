@@ -1,6 +1,12 @@
 <template>
   <a-card class="system-config-page" :bordered="false" :body-style="{ padding: '10px' }">
     <a-form class="system-config-form" :model="formState" :label-col="labelCol" :rules="rules" :wrapper-col="wrapperCol" ref="formRef" label-align="right">
+      <div v-if="statisticsReady === false" class="form-section">
+        <h3 class="section-title">视频统计维护</h3>
+        <p>重建前会暂停调度并停止运行中的任务，待任务退出后开始重建。完成或失败后恢复原调度状态。数据量较大时可能耗时较长，请勿重复点击。</p>
+        <a-button :loading="rebuildingStatistics" :disabled="rebuildingStatistics" @click="rebuildStatistics">重建视频统计</a-button>
+        <p v-if="statisticsNotice" role="status">{{ statisticsNotice }}</p>
+      </div>
       <div class="settings-tabs">
         <div class="settings-tabs-nav" role="tablist" aria-label="系统配置分类">
           <button v-for="tab in settingsTabs" :id="`settings-tab-${tab.key}`" :key="tab.key" type="button" role="tab" class="settings-tab-button" :class="{ 'settings-tab-active': activeSettingsTab === tab.key }" :aria-selected="activeSettingsTab === tab.key" :aria-controls="`settings-panel-${tab.key}`" :tabindex="activeSettingsTab === tab.key ? 0 : -1" @click="activeSettingsTab = tab.key" @keydown="handleSettingsTabKey($event, tab.key)">{{ tab.label }}</button>
@@ -375,11 +381,40 @@
 </template>
 
 <script lang="ts" setup>
+const rebuildingStatistics = ref(false);
+const statisticsReady = ref<boolean | null>(null);
+onMounted(async () => {
+  try {
+    const result: any = await http.request('/api/video/statistics/status', 'get');
+    if (result.code !== 0) throw new Error(result.message);
+    statisticsReady.value = result.data.ready === true;
+  } catch {
+    message.warning('无法获取视频统计状态，请刷新页面重试');
+  }
+});
+const statisticsNotice = ref('');
+async function rebuildStatistics() {
+  if (rebuildingStatistics.value) return;
+  rebuildingStatistics.value = true;
+  statisticsNotice.value = '正在停止调度任务并重建统计，请等待完成…';
+  try {
+    const result: any = await http.request('/api/video/statistics/rebuild', 'post', {}, { timeout: 0 } as any);
+    if (result.code !== 0) throw new Error(result.message);
+    statisticsReady.value = true;
+    statisticsNotice.value = '重建完成，返回数据看板刷新即可查看全量气泡图。';
+    message.success('视频统计重建完成');
+  } catch (error) {
+    statisticsNotice.value = error instanceof Error ? error.message : '请求未完成，请稍后检查统计结果';
+    message.error(statisticsNotice.value);
+  } finally { rebuildingStatistics.value = false; }
+}
+
 import { reactive, toRaw, ref, watch, onMounted, computed, nextTick } from 'vue';
 import type { UnwrapRef } from 'vue';
 import { Form, Tooltip } from 'ant-design-vue';
 import type { Rule } from 'ant-design-vue/es/form';
 import type { FormInstance } from 'ant-design-vue';
+import http from '@/store/http';
 import { useApiStore } from '@/store';
 import { message, Modal } from 'ant-design-vue';
 import type { UploadProps } from 'ant-design-vue/es/upload/interface';

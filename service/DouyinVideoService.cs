@@ -160,13 +160,16 @@ namespace dy.net.service
             return await videoStatisticsService.GetStaticsAsync();
         }
 
-        public async Task<(List<VideoStaticsItemDto> list, int totalCount)> GetAuthorStaticsPagedAsync(
+        public async Task<(List<VideoStaticsItemDto> list, int totalCount, long maxCount)> GetAuthorStaticsPagedAsync(
             int pageIndex,
-            int pageSize)
+            int pageSize,
+            bool descending = true)
         {
             pageIndex = Math.Max(1, pageIndex);
             pageSize = Math.Clamp(pageSize, 10, 100);
-            return await videoStatisticsService.GetAuthorsPagedAsync(pageIndex, pageSize);
+            var (list, totalCount) = await videoStatisticsService.GetAuthorsPagedAsync(pageIndex, pageSize, descending: descending);
+            var maxCount = await videoStatisticsService.GetMaximumAuthorCountAsync();
+            return (list, totalCount, maxCount);
         }
 
         public async Task<(List<VideoStaticsItemDto> list, int totalCount)> SearchAuthorOptionsAsync(
@@ -586,10 +589,22 @@ namespace dy.net.service
             return resultData;
         }
 
-        public async Task<object> GetTagBubbles()
+        public Task<bool> IsStatisticsReadyAsync() => videoStatisticsService.IsCategorySizeReadyAsync();
+
+        public Task<bool> RebuildStatisticsAsync() => WithVideoMutationLockAsync(async () =>
         {
+            await videoStatisticsService.RebuildAsync();
+            return true;
+        });
+
+        public async Task<object> GetTagBubbles(int days = 0)
+        {
+            if (days != 0 && days != 7 && days != 30)
+                throw new ArgumentOutOfRangeException(nameof(days));
+            if (days == 0)
+                return await videoStatisticsService.GetAllTagBubblesAsync();
             var end = DateTime.Today.AddDays(1);
-            var start = end.AddDays(-30);
+            var start = end.AddDays(-days);
             var rows = await sqlSugarClient.Queryable<DouyinVideo>()
                 .Where(v => v.SyncTime >= start && v.SyncTime < end && v.Tag1 != null && v.Tag1 != "")
                 .GroupBy(v => v.Tag1)

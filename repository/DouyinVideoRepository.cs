@@ -97,6 +97,7 @@ namespace dy.net.repository
             var list = await query
                 .OrderBy(x => x.CreateTime, OrderByType.Desc)
                 .OrderBy(x => x.SyncTime, OrderByType.Desc)
+                .OrderBy(x => x.Id, OrderByType.Desc)
                 .Skip((pageIndex - 1) * pageSize)
                 .Take(pageSize)
                 .ToListAsync();

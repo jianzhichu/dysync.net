@@ -2,34 +2,29 @@
   <div class="stats-dashboard" :class="{ modern: aurora }">
     <div class="dashboard-container">
       <AuroraOverview v-if="aurora" :total="totalVideos" :size="fileSizeTotal" :categories="categories" />
-      <!-- 左侧近30天同步趋势图 + 右侧核心统计概览 -->
       <section class="stats-overview">
+        <div v-if="aurora" class="chart-card secondary-card main-card stats-right">
+          <TagBubbleChart v-model:days="bubbleDays" :data="bubbleData" :status="bubbleStatus" />
+          <a-button type="text" shape="circle" class="fullscreen-btn" aria-label="放大气泡图" @click="openFullChart(true)">
+            <FullscreenOutlined />
+          </a-button>
+        </div>
         <div class="chart-card secondary-card main-card stats-right">
-          <div v-show="!bubbleMode" class="chart-container" ref="chartRef"></div>
-          <TagBubbleChart v-if="bubbleMode" :data="bubbleData" :status="bubbleStatus" />
-          <div v-if="aurora" class="chart-options">
-            <button :aria-pressed="bubbleMode" @click="bubbleMode = true">气泡图</button>
-            <button :aria-pressed="!bubbleMode" @click="bubbleMode = false">趋势图</button>
-          </div>
-          <a-button v-else type="text" shape="circle" class="fullscreen-btn switch-chart"
+          <strong v-if="aurora" class="trend-title">近30天 · 同步趋势</strong>
+          <div v-show="showTrend" class="chart-container" ref="chartRef"></div>
+          <TagBubbleChart v-model:days="bubbleDays" v-if="!showTrend" :data="bubbleData" :status="bubbleStatus" />
+          <a-button v-if="!aurora" type="text" shape="circle" class="fullscreen-btn switch-chart"
             :title="switchTitle" :aria-label="switchTitle" @click="bubbleMode = !bubbleMode">
             <LineChartOutlined v-if="bubbleMode" />
             <DotChartOutlined v-else />
           </a-button>
-          <a-button type="text" shape="circle" class="fullscreen-btn" @click="openFullChart">
-            <fullscreen-outlined />
+          <a-button type="text" shape="circle" class="fullscreen-btn" :aria-label="showTrend ? '放大趋势图' : '放大气泡图'"
+            @click="openFullChart(!showTrend)">
+            <FullscreenOutlined />
           </a-button>
         </div>
 
-        <!-- 右侧统计卡片（33%） -->
-        <div v-if="aurora" class="category-list">
-          <strong>分类明细</strong>
-          <div v-for="item in categories" :key="item.name" class="category-row">
-            <i :style="{ background: item.color }"></i>{{ item.name }}
-            <b>{{ item.count.toLocaleString() }}</b><span>{{ item.size }} GiB</span>
-          </div>
-        </div>
-        <div v-else class="stat-card primary-card main-card stats-left">
+        <div v-if="!aurora" class="stat-card primary-card main-card stats-left">
           <div class="stat-header">
             <div class="main-stat-item total-videos-item">
               <span class="stat-meta">视频总数</span>
@@ -126,33 +121,43 @@
       <!-- 视频作者统计 -->
       <section class="detailed-stats">
         <div class="stats-header">
-          <a-badge :count="totalAuthors">
-            <h2 class="section-title">视频作者</h2>
-          </a-badge>
+          <h2 class="section-title">视频作者（{{ totalAuthors.toLocaleString() }}）</h2>
+          <a-button type="text" shape="circle" @click="toggleOrder" :title="sortLabel" :aria-label="sortLabel">
+            <template #icon>
+              <SortDescendingOutlined v-if="descending" />
+              <SortAscendingOutlined v-else />
+            </template>
+          </a-button>
         </div>
 
         <div class="stats-content">
           <div class="authors-grid">
-            <div class="author-card" v-for="(author, index) in authors" :key="`${author.uperId || ''}-${author.name}`">
+            <div class="author-card" v-for="(author, index) in authors" :key="authorKey(author)"
+              :class="{ visited: visitedAuthors.has(authorKey(author)) }" @click="openGallery(author)">
               <span v-if="aurora" class="rank">{{ String(index + 1).padStart(2, '0') }}</span>
               <div class="author-info-row">
                 <div class="author-avatar author-open-link" role="link" tabindex="0" @click.stop="openAuthorFeed(author)" @dblclick.stop @keydown.enter.stop="openAuthorFeed(author)">
                   <img :src="author.icon" alt="作者头像" />
                 </div>
                 <div class="author-info">
-                  <h3 class="author-name author-open-link" role="button" tabindex="0" title="双击删除该作者所有视频" @dblclick.stop="handleDeleteItem(author)" @keydown.enter.stop="handleDeleteItem(author)">{{ author.name }}</h3>
+                  <h3 class="author-name author-open-link" role="button" tabindex="0" title="单击查看视频，双击删除该作者所有视频"
+                    @click.stop="onAuthorNameClick(author, $event)" @keydown.enter.stop="openGallery(author)"
+                    @keydown.space.prevent.stop="openGallery(author)" @keydown.delete.stop="handleDeleteItem(author)">{{ author.name }}</h3>
                   <p v-if="!aurora" class="author-stats">同步数量: {{ author.count }}</p>
                 </div>
               </div>
-              <div class="author-progress">
-                <div class="progress-bar" :style="{ width: `${author.count / (aurora ? maxCount : (totalVideos || 1)) * 100}%` }"></div>
-              </div>
-              <b v-if="aurora">{{ author.count }}</b>
+              <button type="button" class="author-gallery"
+                :aria-label="`查看${author.name}的 ${author.count} 个视频`" title="查看视频海报墙">
+                <span class="author-progress">
+                  <span class="progress-bar" :style="{ width: `${author.count / (aurora ? maxCount : (totalVideos || 1)) * 100}%` }"></span>
+                </span>
+                <b v-if="aurora">{{ author.count }}</b>
+              </button>
             </div>
           </div>
           <div ref="authorLoadMoreRef" class="author-load-more">
             <a-spin v-if="authorLoading" size="small" />
-            <span v-else-if="authorHasMore">继续向下滚动加载更多作者</span>
+            <a-button v-else-if="authorHasMore" type="link" @click="loadAuthors()">加载更多作者</a-button>
             <span v-else-if="authors.length">已加载全部 {{ totalAuthors }} 位作者</span>
             <span v-else>暂无作者数据</span>
           </div>
@@ -160,10 +165,19 @@
       </section>
     </div>
 
+    <AuthorGallery v-if="galleryAuthor" :author="galleryAuthor" @close="closeGallery" />
+
+    <a-modal v-model:visible="showStatisticsSetup" title="需要初始化视频统计"
+      ok-text="前往系统配置" cancel-text="稍后"
+      @ok="openStatisticsSetup">
+      <p>全量分类统计尚未完成，请前往系统配置，点击“重建视频统计”。</p>
+      <p>重建期间会暂停调度任务，完成后自动恢复原调度状态。</p>
+    </a-modal>
+
     <!-- 新增：全屏图表模态窗口 -->
     <a-modal v-model:visible="showFullChartModal" :title="bubbleMode ? '分类同步气泡图' : '近30天同步曲线图'" width="80%" destroyOnClose @resize="handleFullChartResize" @cancel="destroyFullChart">
       <div class="expanded-chart">
-        <TagBubbleChart v-if="bubbleMode" :data="bubbleData" :status="bubbleStatus" expanded />
+        <TagBubbleChart v-model:days="bubbleDays" v-if="bubbleMode" :data="bubbleData" :status="bubbleStatus" expanded />
         <div v-else class="full-chart-container" ref="fullChartRef"></div>
         <a-button type="text" shape="circle" class="fullscreen-btn switch-chart"
           :title="switchTitle" :aria-label="switchTitle" @click="bubbleMode = !bubbleMode">
@@ -178,30 +192,34 @@
 <script lang="ts" setup>
 import { computed, ref, onMounted, onUnmounted, watch, nextTick } from 'vue';
 import { useApiStore } from '@/store';
+import http from '@/store/http';
 import { useRouter } from 'vue-router';
 import { message, Modal } from 'ant-design-vue';
 import * as echarts from 'echarts';
-import { FullscreenOutlined, DotChartOutlined, LineChartOutlined } from '@ant-design/icons-vue';
+import { SortAscendingOutlined, SortDescendingOutlined, FullscreenOutlined, DotChartOutlined, LineChartOutlined } from '@ant-design/icons-vue';
 import { aurora, dark } from '@/theme/appearance';
+import AuthorGallery from './AuthorGallery.vue';
 import AuroraOverview from './AuroraOverview.vue';
 import TagBubbleChart from './TagBubbleChart.vue';
 
+const bubbleDays = ref(0);
 const bubbleMode = ref(true);
+const showTrend = computed(() => aurora.value || !bubbleMode.value);
 const bubbleData = ref<{ name: string; count: number; bytes: number }[]>();
 const bubbleStatus = ref('');
-watch(bubbleMode, async (active, _, onCleanup) => {
+watch([() => aurora.value || bubbleMode.value, bubbleDays], async ([active, days], _, onCleanup) => {
   if (!active) return;
   let stale = false;
   onCleanup(() => { stale = true; });
   bubbleStatus.value = '加载中…';
   try {
-    const res = await useApiStore().VideoTagBubbles();
+    const res = await useApiStore().VideoTagBubbles(days);
     if (stale) return;
     if (res.code !== 0) throw new Error(res.message);
     bubbleData.value = res.data;
     bubbleStatus.value = res.data.length ? '' : '该时段暂无带标签的同步记录';
-  } catch {
-    if (!stale) bubbleStatus.value = '加载失败，请刷新页面重试';
+  } catch (error) {
+    if (!stale) bubbleStatus.value = error instanceof Error ? error.message : '加载失败，请刷新页面重试';
   }
 }, { immediate: true });
 const switchTitle = computed(() => bubbleMode.value ? '切换到同步折线图' : '切换到分类气泡图');
@@ -252,9 +270,61 @@ const categories = computed(() => [
   { name: '短剧', count: seriesCount.value, size: videoSeriesSize.value, color: '#45aff5' },
 ]);
 
+const galleryAuthor = ref<Author>();
+const visitedAuthors = ref(new Set<string>());
+const authorKey = (author: Author) => author.uperId ? `id:${author.uperId}` : `name:${author.name}`;
+let nameClickTimer: number | undefined;
+
+function openGallery(author: Author) {
+  window.clearTimeout(nameClickTimer);
+  visitedAuthors.value.add(authorKey(author));
+  galleryAuthor.value = author;
+}
+
+function onAuthorNameClick(author: Author, event: MouseEvent) {
+  // 仅作者名需要区分单击查看与双击删除。
+  window.clearTimeout(nameClickTimer);
+  if (event.detail === 2) {
+    handleDeleteItem(author);
+  } else if (event.detail === 1) {
+    nameClickTimer = window.setTimeout(() => openGallery(author), 300);
+  }
+}
+const descending = ref(true);
+const sortLabel = computed(() => descending.value ? '视频数量降序，点击切换为升序' : '视频数量升序，点击切换为降序');
+let authorRequest = 0;
+
+function toggleOrder() {
+  descending.value = !descending.value;
+  loadAuthors(true);
+}
+
+function closeGallery(changed: boolean) {
+  galleryAuthor.value = undefined;
+  if (changed) {
+    loadDashboardData();
+    loadAuthors(true);
+  }
+}
+
 const authors = ref<Author[]>([]);
-const maxCount = computed(() => authors.value.reduce((max, item) => Math.max(max, item.count), 1));
+const maxCount = ref(1);
 const router = useRouter();
+const showStatisticsSetup = ref(false);
+let dashboardDisposed = false;
+async function checkStatisticsSetup() {
+  try {
+    const result: any = await http.request('/api/video/statistics/status', 'get');
+    if (!dashboardDisposed && result.code === 0 && result.data?.ready === false)
+      showStatisticsSetup.value = true;
+  } catch (error) {
+    console.warn('检查视频统计状态失败', error);
+  }
+}
+function openStatisticsSetup() {
+  showStatisticsSetup.value = false;
+  router.push('/set');
+}
 const AUTHOR_PAGE_SIZE = 30;
 const authorPageIndex = ref(0);
 const authorLoading = ref(false);
@@ -310,6 +380,7 @@ const getChartOption = (data: SyncDataItem[]): echarts.EChartsOption => {
       className: 'custom-chart-tooltip',
     },
     legend: {
+      type: 'scroll',
       data: ['我喜欢的', '我收藏的', '我关注的', '图文视频', '合集', '短剧'],
       top: 0,
       textStyle: {
@@ -320,7 +391,7 @@ const getChartOption = (data: SyncDataItem[]): echarts.EChartsOption => {
       left: '3%',
       right: '4%',
       bottom: '3%',
-      top: '15%',
+      top: 54,
       containLabel: true,
     },
     xAxis: [
@@ -435,7 +506,7 @@ const getChartOption = (data: SyncDataItem[]): echarts.EChartsOption => {
 
 // 原有方法：初始化普通图表
 const initChart = () => {
-  if (!chartRef.value || bubbleMode.value) return;
+  if (!chartRef.value || !showTrend.value) return;
   if (chartInstance) chartInstance.dispose();
 
   chartInstance = echarts.init(chartRef.value);
@@ -445,24 +516,25 @@ const initChart = () => {
 };
 
 watch(dark, () => {
-  if (!bubbleMode.value) {
+  if (showTrend.value) {
     const option = getChartOption(syncData.value);
     chartInstance?.setOption(option);
     fullChartInstance?.setOption({ xAxis: option.xAxis, yAxis: option.yAxis, legend: option.legend });
   }
 }, { flush: 'post' });
 
-watch(bubbleMode, (active) => {
-  if (active) return;
+watch(showTrend, (visible) => {
+  if (!visible) return;
   if (chartInstance) chartInstance.resize();
   else generateSyncData();
 }, { flush: 'post' });
 
 const chartObserver = new ResizeObserver(() => {
-  if (!bubbleMode.value) chartInstance?.resize();
+  if (showTrend.value) chartInstance?.resize();
 });
 // 新增：打开全屏图表窗口
-const openFullChart = () => {
+const openFullChart = (bubble: boolean) => {
+  bubbleMode.value = bubble;
   showFullChartModal.value = true;
 };
 const initFullChart = (el: HTMLDivElement) => {
@@ -522,7 +594,8 @@ watch([fullChartRef, showFullChartModal, syncData], ([el, open], _, cleanup) => 
 
 onMounted(async () => {
   if (chartRef.value) chartObserver.observe(chartRef.value);
-  await Promise.all([loadDashboardData(), loadAuthors(true)]);
+  if (showTrend.value) generateSyncData();
+  await Promise.all([loadDashboardData(), loadAuthors(true), checkStatisticsSetup()]);
   await nextTick();
   authorObserver = new IntersectionObserver(
     (entries) => {
@@ -535,6 +608,8 @@ onMounted(async () => {
 
 // 新增：窗口关闭时销毁全屏图表
 onUnmounted(() => {
+  dashboardDisposed = true;
+  window.clearTimeout(nameClickTimer);
   chartObserver.disconnect();
   chartInstance?.dispose();
   authorObserver?.disconnect();
@@ -543,31 +618,42 @@ onUnmounted(() => {
 });
 
 async function loadAuthors(reset = false) {
-  if (authorLoading.value || (!reset && !authorHasMore.value)) return;
+  if (!reset && (authorLoading.value || !authorHasMore.value)) return;
+  const request = ++authorRequest;
+  if (reset) {
+    authors.value = [];
+    authorPageIndex.value = 0;
+    authorHasMore.value = true;
+  }
 
   const nextPage = reset ? 1 : authorPageIndex.value + 1;
   authorLoading.value = true;
   try {
-    const res = await useApiStore().VideoAuthorStatics(nextPage, AUTHOR_PAGE_SIZE);
+    const res = await useApiStore().VideoAuthorStatics(nextPage, AUTHOR_PAGE_SIZE, descending.value);
+    if (request !== authorRequest) return;
     if (res?.code !== 0 || !res?.data) {
       message.warning(res?.message || '获取视频作者失败');
       return;
     }
 
     const pageAuthors = (res.data.data ?? []) as Author[];
+    maxCount.value = Math.max(1, Number(res.data.maxCount) || totalVideos.value || 1);
     authors.value = reset ? pageAuthors : [...authors.value, ...pageAuthors];
     authorPageIndex.value = nextPage;
     totalAuthors.value = res.data.total ?? authors.value.length;
     authorHasMore.value = authors.value.length < totalAuthors.value;
   } catch (err: any) {
+    if (request !== authorRequest) return;
     console.error('加载视频作者失败：', err);
     message.error(err?.message || err?.msg || '加载视频作者失败');
   } finally {
-    authorLoading.value = false;
+    if (request === authorRequest) authorLoading.value = false;
   }
 }
 
 function openAuthorFeed(author: Author) {
+  window.clearTimeout(nameClickTimer);
+  visitedAuthors.value.add(authorKey(author));
   const href = router.resolve({
     path: '/me',
     query: {
@@ -893,6 +979,7 @@ const handleDeleteItem = (item: Author) => {
   }
 }
 .author-card {
+  cursor: pointer;
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -946,7 +1033,21 @@ const handleDeleteItem = (item: Author) => {
   color: #666666;
   line-height: 1;
 }
+.author-gallery {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 0;
+  min-height: 30px;
+  background: transparent;
+  border: 0;
+  color: inherit;
+  cursor: pointer;
+}
+.author-card:hover .author-progress { transform: scaleY(1.5); }
 .author-progress {
+  transition: transform .15s;
   height: 6px;
   background: #e0e0e0;
   border-radius: 3px;
@@ -954,6 +1055,8 @@ const handleDeleteItem = (item: Author) => {
   width: 100%;
 }
 .progress-bar {
+  display: block;
+  min-width: 3px;
   height: 100%;
   background: #4caf50;
   border-radius: 3px;
@@ -1309,35 +1412,25 @@ html.dark-mode .fullscreen-btn:hover {
   background:var(--dy-bg);
   font-variant-numeric:tabular-nums;
 }
-.modern .chart-options {
-  display:flex; align-self:center; gap:3px; padding:3px;
-  background:var(--dy-bg); border-radius:9px; margin-top:6px;
-}
-.chart-options button {
-  border:0; padding:4px 14px; border-radius:7px; color:var(--dy-muted);
-  background:transparent; cursor:pointer; font-size:13px;
-}
-.chart-options button[aria-pressed=true] { color:white; background:#5046ff; }
-.modern .stats-overview { gap:16px; margin-bottom:16px; }
-.modern .stats-right, .modern .category-list, .modern .detailed-stats {
+.trend-title { font-size:13px; margin-bottom:8px; }
+.modern .stats-overview { grid-template-columns:repeat(2,minmax(0,1fr)); gap:16px; margin-bottom:16px; }
+.modern .chart-container { padding-right:0; }
+.modern .stats-right, .modern .detailed-stats {
   padding:20px;
   border:1px solid var(--dy-border);
   border-radius:16px;
   background:var(--dy-card);
   box-shadow:none;
 }
-.modern .category-list { display:grid; gap:6px; font-size:16px; }
-.category-row { display:flex; align-items:center; gap:10px; font-size:14px; border-bottom:1px solid var(--dy-border); min-height:38px; }
-.category-row:last-child { border:0; }
-.category-row i { width:9px; height:9px; border-radius:50%; }
-.category-row b { margin-left:auto; }
-.category-row span { width:90px; text-align:right; color:var(--dy-muted); font-size:13px; }
 .modern .section-title, .modern .author-name { color:var(--dy-text); }
 .modern .stats-header { margin-bottom:12px; }
-.modern .authors-grid { grid-template-columns:repeat(2,minmax(0,1fr)); gap:0 36px; }
+.modern .authors-grid {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr));
+  gap: 0 36px;
+}
 .modern .author-card {
   display:grid;
-  grid-template-columns:32px minmax(0,1.4fr) 1fr auto;
+  grid-template-columns:32px minmax(0,1.4fr) 1fr;
   align-items:center;
   background:transparent;
   box-shadow:none;
@@ -1346,6 +1439,11 @@ html.dark-mode .fullscreen-btn:hover {
   border-radius:0;
   transform:none;
 }
+.stats-dashboard .author-card.visited {
+  background: rgba(99, 90, 255, .13);
+  box-shadow: inset 3px 0 var(--dy-accent, #635aff);
+}
+.stats-dashboard .author-card.visited .author-name { font-weight: 600; }
 .modern .rank { background:var(--dy-tint); color:var(--dy-accent); font-size:12px; text-align:center; border-radius:6px; padding:3px; }
 .modern .author-avatar { width:34px; height:34px; }
 .modern .author-info, .modern .author-info-row { min-width:0; }
@@ -1353,12 +1451,11 @@ html.dark-mode .fullscreen-btn:hover {
 .modern .author-progress { background:var(--dy-tint); }
 .modern .progress-bar { background:var(--dy-accent); }
 @container (max-width: 840px) {
-  .modern .stats-overview, .modern .authors-grid { grid-template-columns:minmax(0,1fr); }
-  .modern .category-list, .modern .stats-right, .modern .detailed-stats { padding:12px; }
+  .modern .stats-overview { grid-template-columns:minmax(0,1fr); }
+  .modern .stats-right, .modern .detailed-stats { padding:12px; }
 }
 @container (max-width: 420px) {
-  .modern .author-card { grid-template-columns:26px minmax(0,1fr) auto; }
-  .modern .author-progress { display:none; }
+  .modern .author-card { grid-template-columns:26px minmax(0,1fr) 32%; }
 }
 </style>
 

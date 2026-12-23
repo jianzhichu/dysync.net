@@ -266,14 +266,16 @@ namespace dy.net.Controllers
         [HttpGet("statics/authors")]
         public async Task<IActionResult> GetAuthorStaticsAsync(
             [FromQuery] int pageIndex = 1,
-            [FromQuery] int pageSize = 30)
+            [FromQuery] int pageSize = 30,
+            [FromQuery] bool descending = true)
         {
-            var (list, totalCount) = await douyinVideoService.GetAuthorStaticsPagedAsync(
-                pageIndex, pageSize);
+            var (list, totalCount, maxCount) = await douyinVideoService.GetAuthorStaticsPagedAsync(
+                pageIndex, pageSize, descending);
             return ApiResult.Success(new
             {
                 data = list,
                 total = totalCount,
+                maxCount,
                 pageIndex = Math.Max(1, pageIndex),
                 pageSize = Math.Clamp(pageSize, 10, 100)
             });
@@ -684,10 +686,30 @@ namespace dy.net.Controllers
         /// 获取7天视频同步趋势数据（曲线图）
         /// </summary>
         /// <returns>7天图表数据列表</returns>
-        [HttpGet("tag-bubbles")]
-        public async Task<IActionResult> TagBubbles()
+        [HttpGet("statistics/status")]
+        public async Task<IActionResult> StatisticsStatus() =>
+            ApiResult.Success(new { ready = await douyinVideoService.IsStatisticsReadyAsync() });
+
+        [HttpPost("statistics/rebuild")]
+        public async Task<IActionResult> RebuildStatistics([FromServices] Quartz.ISchedulerFactory schedulerFactory)
         {
-            return ApiResult.Success(await douyinVideoService.GetTagBubbles());
+            try
+            {
+                var scheduler = await schedulerFactory.GetScheduler();
+                await StatisticsRebuildScheduler.RunAsync(scheduler,
+                    async () => { await douyinVideoService.RebuildStatisticsAsync(); });
+                return ApiResult.Success(true);
+            }
+            catch (InvalidOperationException ex) { return ApiResult.Fail(ex.Message); }
+        }
+
+        [HttpGet("tag-bubbles")]
+        public async Task<IActionResult> TagBubbles([FromQuery] int days = 0)
+        {
+            if (days != 0 && days != 7 && days != 30)
+                return BadRequest("days 仅支持 0（全部）、7、30");
+            try { return ApiResult.Success(await douyinVideoService.GetTagBubbles(days)); }
+            catch (InvalidOperationException ex) { return ApiResult.Fail(ex.Message); }
         }
 
         [HttpGet("chart/{day}")]

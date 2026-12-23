@@ -1,7 +1,14 @@
 <template>
   <div class="bubbles" :class="{ expanded }">
     <div class="toolbar">
-      <strong>近30天 · 分类同步量</strong>
+      <div class="range-heading">
+        <strong>{{ days ? '近' + days + '天' : '全部' }} · 分类同步量</strong>
+        <div class="range-options" role="group" aria-label="气泡图统计范围">
+          <button v-for="range in ranges" :key="range.days" type="button"
+            :aria-pressed="(days ?? 0) === range.days"
+            @click="emit('update:days', range.days)">{{ range.label }}</button>
+        </div>
+      </div>
       <span class="key"><i></i><i></i><i></i>气泡越大，占用空间越多</span>
     </div>
     <div v-if="status" class="status">{{ status }}</div>
@@ -14,10 +21,13 @@ import { ref, watch } from 'vue';
 import * as echarts from 'echarts';
 
 const props = defineProps<{
+  days?: number;
   expanded?: boolean;
   status: string;
   data?: { name: string; count: number; bytes: number }[];
 }>();
+const emit = defineEmits<{ (e: 'update:days', days: number): void }>();
+const ranges = [{ days: 0, label: '全部' }, { days: 7, label: '近7天' }, { days: 30, label: '近30天' }];
 const canvas = ref<HTMLDivElement>();
 const palette = [
   ['#a0f3fa', '#15b2c9'], ['#ffb5b9', '#ed516a'], ['#a7cfff', '#4877e7'],
@@ -118,6 +128,14 @@ watch([canvas, () => props.data], ([el, data], _, cleanup) => {
 </script>
 
 <style scoped>
+.range-heading { display:flex; align-items:center; flex-wrap:wrap; gap:8px 12px; }
+.range-options { display:flex; gap:2px; padding:3px; border:1px solid #9096aa33; border-radius:8px; }
+.range-options button { color:inherit; background:transparent; border:0; border-radius:5px; padding:4px 10px; font-size:12px; cursor:pointer; white-space:nowrap; }
+.range-options button:hover { background:#9096aa18; }
+.range-options button[aria-pressed=true] { color:#722ed1; background:#722ed112; }
+.range-options button:focus-visible { outline:2px solid currentColor; outline-offset:1px; }
+:global(html.dark-mode) .range-options button[aria-pressed=true] { color:#d0a8ff; background:#b17aff24; }
+:global(html.aurora) .range-options button[aria-pressed=true] { color:var(--dy-accent); background:var(--dy-tint); }
 .bubbles { flex: 1; display: flex; flex-direction: column; padding-right: 30px; container-type: inline-size; }
 .key { display: flex; align-items: center; gap: 4px; font-size: 12px; opacity: .75; }
 .key i { width: 6px; height: 6px; border-radius: 50%; background: radial-gradient(circle at 30% 25%, #a0f3fa, #15b2c9); }
