@@ -42,11 +42,13 @@
 
       function getCachedThemeMode () {
         try {
-          return window.localStorage.getItem('theme-mode') === 'night'
-            ? 'night'
-            : 'day';
+          var mode = window.localStorage.getItem('theme-mode');
+          if (mode === 'auto') {
+            return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'night' : 'day';
+          }
+          return mode === 'day' ? 'day' : 'night';
         } catch (error) {
-          return 'day';
+          return 'night';
         }
       }
 

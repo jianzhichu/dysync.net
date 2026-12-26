@@ -362,11 +362,50 @@ const generateSyncData = () => {
 };
 
 // 原有方法：初始化普通图表（提取公共配置，方便复用）
+const colors = ['#5470c6', '#91cc75', '#fac858', '#ee6666', '#73c0de', '#3ba272'];
+const trendNames = ['我喜欢的', '我收藏的', '我关注的', '图文视频', '合集', '短剧'];
+
+function createTrendChart(el: HTMLDivElement) {
+  const chart = echarts.init(el, undefined, { renderer: 'svg' });
+  const lights = colors.map((color, i) => {
+    const light = document.createElement('span');
+    light.className = 'trend-light';
+    light.style.color = color;
+    light.style.animationDelay = `-${i * 8 / colors.length}s`;
+    return light;
+  });
+  chart.on('legendselectchanged', (event) => {
+    const { selected } = event as { selected: Record<string, boolean> };
+    lights.forEach((light, i) => { light.hidden = !selected[trendNames[i]]; });
+  });
+  const paths: string[] = [];
+  chart.on('finished', () => {
+    const svg = el.querySelector('svg');
+    if (!svg) return;
+    lights.forEach((light, i) => {
+      const path = svg.querySelector(`path[fill="none"][stroke="${colors[i]}"][d*="C"]`);
+      const d = path?.getAttribute('d');
+      // 悬停高亮可能临时改变 SVG 描边，沿用上次的路径即可继续播放。
+      if (!d) return;
+      if (paths[i] !== d) {
+        paths[i] = d;
+        light.style.offsetPath = `path("${d}")`;
+      }
+      if (!light.parentNode) svg.parentElement?.appendChild(light);
+    });
+  });
+  return chart;
+}
+
 const getChartOption = (data: SyncDataItem[]): echarts.EChartsOption => {
-  const colors = ['#5470c6', '#91cc75', '#fac858', '#ee6666', '#73c0de', '#3ba272'];
   const dateList = data.map((item) => item.date);
 
   return {
+    animation: true,
+    animationDuration: 1500,
+    animationEasing: 'linear',
+    animationDurationUpdate: 350,
+    animationEasingUpdate: 'cubicOut',
     backgroundColor: 'transparent',
     tooltip: {
       trigger: 'axis',
@@ -381,7 +420,7 @@ const getChartOption = (data: SyncDataItem[]): echarts.EChartsOption => {
     },
     legend: {
       type: 'scroll',
-      data: ['我喜欢的', '我收藏的', '我关注的', '图文视频', '合集', '短剧'],
+      data: trendNames,
       top: 0,
       textStyle: {
         color: document.documentElement.classList.contains('dark-mode') ? '#eaeaea' : '#333',
@@ -509,7 +548,7 @@ const initChart = () => {
   if (!chartRef.value || !showTrend.value) return;
   if (chartInstance) chartInstance.dispose();
 
-  chartInstance = echarts.init(chartRef.value);
+  chartInstance = createTrendChart(chartRef.value);
   const option = getChartOption(syncData.value);
   chartInstance.setOption(option);
 
@@ -540,7 +579,7 @@ const openFullChart = (bubble: boolean) => {
 const initFullChart = (el: HTMLDivElement) => {
   try {
     // 初始化全屏图表
-    fullChartInstance = echarts.init(el);
+    fullChartInstance = createTrendChart(el);
     const option = getChartOption(syncData.value);
     // 调整全屏图表的网格和字号，优化显示效果
     option.grid = {
@@ -564,7 +603,6 @@ const initFullChart = (el: HTMLDivElement) => {
     }
 
     fullChartInstance.setOption(option);
-    fullChartInstance.resize(); // 强制调整大小
   } catch (error) {
     console.error('全屏图表初始化失败：', error);
   }
@@ -572,7 +610,10 @@ const initFullChart = (el: HTMLDivElement) => {
 
 // 新增：处理全屏图表窗口大小变化
 const handleFullChartResize = () => {
-  fullChartInstance?.resize();
+  const chart = fullChartInstance;
+  if (!chart) return;
+  const el = chart.getDom();
+  if (el.clientWidth !== chart.getWidth() || el.clientHeight !== chart.getHeight()) chart.resize();
 };
 
 // 新增：销毁全屏图表实例
@@ -728,6 +769,25 @@ const handleDeleteItem = (item: Author) => {
 </script>
 
 <style scoped>
+@supports (offset-path: path("M0 0L1 1")) {
+    :deep(.trend-light) {
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 11px;
+      height: 11px;
+      border-radius: 50%;
+      background: radial-gradient(circle, white 15%, currentColor 65%);
+      box-shadow: 0 0 5px currentColor, 0 0 12px currentColor;
+      pointer-events: none;
+      animation: travel 8s linear infinite;
+    }
+}
+@keyframes travel {
+  0% { offset-distance: 0%; opacity: 0; }
+  3%, 97% { opacity: 1; }
+  100% { offset-distance: 100%; opacity: 0; }
+}
 /* 左侧图表约67%，右侧统计约33% */
 .stats-overview {
   display: grid;

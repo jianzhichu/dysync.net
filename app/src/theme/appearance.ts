@@ -1,8 +1,15 @@
 import { computed, watchEffect } from 'vue';
 import { usePreferredDark, useStorage } from '@vueuse/core';
 
-export const skin = useStorage<'classic' | 'aurora'>('dysync-skin', 'classic');
-export const mode = useStorage<'day' | 'night' | 'auto'>('theme-mode', 'day');
+const defaultSkin = 'aurora';
+const defaultMode = 'night';
+export const skin = useStorage<'classic' | 'aurora'>('dysync-skin', defaultSkin);
+export const mode = useStorage<'day' | 'night' | 'auto'>('theme-mode', defaultMode);
+
+export function resetAppearance() {
+  skin.value = defaultSkin;
+  mode.value = defaultMode;
+}
 const preferredDark = usePreferredDark();
 export const dark = computed(() => mode.value === 'auto' ? preferredDark.value : mode.value === 'night');
 export const aurora = computed(() => skin.value === 'aurora');

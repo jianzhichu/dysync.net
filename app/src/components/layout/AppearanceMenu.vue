@@ -1,13 +1,9 @@
 <script setup lang="ts">
 import { SkinOutlined, CheckCircleFilled } from '@ant-design/icons-vue';
-import { mode, skin } from '@/theme/appearance';
+import { mode, resetAppearance, skin } from '@/theme/appearance';
 
 const themes = [{ id: 'classic', label: '经典紫' }, { id: 'aurora', label: '极光蓝' }] as const;
 const modes = [{ id: 'day', label: '浅色' }, { id: 'night', label: '深色' }, { id: 'auto', label: '跟随系统' }] as const;
-function reset() {
-  skin.value = 'classic';
-  mode.value = 'day';
-}
 </script>
 
 <template>
@@ -26,7 +22,7 @@ function reset() {
           <button v-for="item in modes" :key="item.id" :aria-pressed="mode === item.id"
             @click="mode = item.id">{{ item.label }}</button>
         </div>
-        <button class="reset" @click="reset">恢复默认外观</button>
+        <button class="reset" @click="resetAppearance">恢复默认外观</button>
       </div>
     </template>
     <button class="appearance-trigger" aria-label="外观设置" title="外观设置"><SkinOutlined /></button>

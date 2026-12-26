@@ -21,7 +21,7 @@
 </template>
 
 <script lang="ts" setup>
-import { reactive, ref, computed, onMounted } from 'vue';
+import { reactive, ref, computed, onMounted, onUnmounted } from 'vue';
 import { ConfigProvider as AntConfigProvider } from 'ant-design-vue';
 import zhCN from 'ant-design-vue/es/locale/zh_CN';
 import { useRouter } from 'vue-router';
@@ -87,7 +87,15 @@ const user = reactive({
   ],
 });
 
+function openDashboardFromLogo(event: MouseEvent) {
+  if (event.target instanceof Element && event.target.closest('.stepin-logo')) {
+    router.push('/dashboard');
+  }
+}
+
+onUnmounted(() => document.removeEventListener('click', openDashboardFromLogo));
 onMounted(() => {
+  document.addEventListener('click', openDashboardFromLogo);
   useApiStore()
     .apiUserInfo()
     .then((res) => {
@@ -99,6 +107,9 @@ onMounted(() => {
 </script>
 
 <style lang="less">
+.stepin-logo {
+  cursor: pointer;
+}
 .stepin-view {
   ::-webkit-scrollbar {
     width: 4px;

@@ -621,7 +621,7 @@ namespace dy.net.extension
             builder.Host.ConfigureLogging(logging =>
             {
                 logging.ClearProviders();
-                logging.AddFilter("Quartz", LogLevel.None);
+                logging.AddFilter("Quartz", LogLevel.Warning);
                 logging.AddFilter("System.Net.Http.HttpClient.douyin-client", LogLevel.Warning);
             }).UseSerilog();
             string dateFile = "";// DateTime.Now.ToString("yyyyMMdd");
@@ -629,9 +629,10 @@ namespace dy.net.extension
             Log.Logger = new LoggerConfiguration()
                 //.MinimumLevel.Override("Microsoft", LogEventLevel.Warning)
                 .MinimumLevel.ControlledBy(_loggingLevelSwitch)
+                // 保留调度、启动恢复和任务实例化异常，避免 Quartz 故障被静默过滤。
+                .MinimumLevel.Override("Quartz", LogEventLevel.Warning)
                 .Enrich.FromLogContext()
                 .Filter.ByExcluding(Matching.FromSource("Microsoft"))
-                .Filter.ByExcluding(Matching.FromSource("Quartz"))
                 .Filter.ByExcluding(e => e.MessageTemplate.Text.Contains("Registering datasource", StringComparison.Ordinal))
                 .Filter.ByExcluding(e =>
                     e.MessageTemplate.Text.StartsWith("Start processing HTTP request", StringComparison.Ordinal) ||
@@ -663,13 +664,14 @@ namespace dy.net.extension
                 //        rollingInterval: RollingInterval.Day,
                 //        outputTemplate: "{Timestamp:yyyy-MM-dd HH:mm:ss.fff zzz} [{Level:u3}] {Message:lj}{NewLine}{Exception}"))
                 .WriteTo.Logger(configure => configure
-                    .Filter.ByIncludingOnly(e => e.Level == LogEventLevel.Error)
+                    // 警告也写入异常日志，管理页面和文件中均可查看 Quartz 故障。
+                    .Filter.ByIncludingOnly(e => e.Level >= LogEventLevel.Warning)
                     .WriteTo.File(
                         $"logs/log-error-{dateFile}.txt",
                         rollingInterval: RollingInterval.Day,
                         retainedFileCountLimit: null,
                         retainedFileTimeLimit: TimeSpan.FromDays(10),
-                        outputTemplate: "{Timestamp:yyyy-MM-dd HH:mm:ss.fff zzz} [{Level:u3}] {Message:lj}{NewLine}{Exception}"))
+                        outputTemplate: "{Timestamp:yyyy-MM-dd HH:mm:ss.fff zzz} [{Level:u3}] [{SourceContext}] {Message:lj}{NewLine}{Exception}"))
                 //.WriteTo.File(
                 //    $"logs/log-total-{dateFile}.txt",
                 //    rollingInterval: RollingInterval.Day,

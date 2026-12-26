@@ -44,7 +44,7 @@ watch([canvas, () => props.data], ([el, data], _, cleanup) => {
   const maxBytes = data.reduce((max, tag) => Math.max(max, tag.bytes), 1);
   // 对数轴不能直接表示 0。存在零大小分类时统一平移，刻度和提示还原原值。
   const offset = data.some(tag => tag.bytes === 0) ? 1 : 0;
-  const points = data.map(tag => {
+  const points = data.map((tag, i) => {
     // 同一标签在不同时间范围使用相同颜色。
     let hash = 0;
     for (const char of tag.name) hash = (hash * 31 + char.charCodeAt(0)) >>> 0;
@@ -52,6 +52,7 @@ watch([canvas, () => props.data], ([el, data], _, cleanup) => {
       name: tag.name,
       value: [tag.bytes / tag.count / 1e6 + offset, tag.count, tag.bytes],
       itemStyle: palette[hash % palette.length],
+      rippleEffect: { period: 3 + (i % 7) * 0.35 },
     };
   });
   const chart = echarts.init(el);
@@ -84,8 +85,10 @@ watch([canvas, () => props.data], ([el, data], _, cleanup) => {
         },
       };
     };
+    const xAxis = axis(0, chart.getWidth() - 66);
+    const logSpan = Math.log2(xAxis.max / xAxis.min);
     chart.setOption<echarts.EChartsOption>({
-      animationDuration: 450,
+      animation: true,
       grid: { top: 34, left: 12, bottom: 33, right: 20, containLabel: true },
       tooltip: {
         confine: true, renderMode: 'richText', backgroundColor: 'rgba(24,32,53,.93)',
@@ -98,10 +101,15 @@ watch([canvas, () => props.data], ([el, data], _, cleanup) => {
             '文件总量  ' + size].join('\n');
         },
       },
-      xAxis: { ...axis(0, chart.getWidth() - 66), name: '平均文件大小 (MB) · 对数刻度', nameLocation: 'middle', nameGap: 29 },
+      xAxis: { ...xAxis, name: '平均文件大小 (MB) · 对数刻度', nameLocation: 'middle', nameGap: 29 },
       yAxis: { ...axis(1, chart.getHeight() - 90), name: '同步数量', nameGap: 12 },
       series: [{
-        type: 'scatter', data: points, encode: { x: 0, y: 1 }, clip: false,
+        type: 'effectScatter', data: points, encode: { x: 0, y: 1 }, clip: false,
+        rippleEffect: { number: 2, scale: 1.55, brushType: 'stroke' },
+        animationDuration: 580,
+        animationEasing: 'backOut',
+        // 按对数轴上的水平位置依次弹出，分类增多时总时长保持不变。
+        animationDelay: (i: number) => 480 * Math.log2(points[i].value[0] / xAxis.min) / logSpan,
         symbolSize: (value: number[]) => size(value[2]),
         emphasis: {
           scale: 1.12,
