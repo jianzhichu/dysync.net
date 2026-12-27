@@ -1,10 +1,12 @@
 <template>
-  <a-drawer v-if="!direct" class="author-wall" :visible="true" width="100%" :body-style="{ padding: 0 }"
-    :closable="false" :keyboard="!busy && !active" :mask-closable="false" @close="emit('close', changed)">
+  <a-modal v-if="!direct" :visible="true" centered :footer="null" :width="1280"
+    :style="{ maxWidth: '94vw', paddingBottom: 0 }" transition-name="" mask-transition-name=""
+    :body-style="{ padding: 0, borderRadius: '14px', overflow: 'hidden' }"
+    :closable="false" :keyboard="!busy && !active" :mask-closable="!busy && !active" @cancel="emit('close', changed)">
     <main class="my-douyin standalone profile-view">
       <header class="md-profile">
-        <button type="button" class="md-profile-back" aria-label="返回首页" :disabled="busy" @click="emit('close', changed)">
-          <LeftOutlined />
+        <button type="button" class="md-profile-back" aria-label="关闭作者作品" :disabled="busy" @click="emit('close', changed)">
+          <CloseOutlined />
         </button>
         <div class="md-profile-avatar">
           <img v-if="author.icon && !avatarFailed" :src="author.icon" :alt="author.name" @error="avatarFailed = true" />
@@ -69,7 +71,7 @@
       </section>
       <div v-if="!loading && !failed && !items.length" class="md-state">暂无匹配的视频</div>
     </main>
-  </a-drawer>
+  </a-modal>
 
   <a-modal v-if="active || direct" :visible="true" centered :width="900" :style="{ maxWidth: '85vw' }"
     :body-style="{ padding: 0 }" :closable="!busy" :keyboard="!busy" :mask-closable="!busy" @cancel="closePlayer">
@@ -99,7 +101,7 @@
 
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
-import { DeleteOutlined, LeftOutlined, RightOutlined, SearchOutlined, PlayCircleOutlined } from '@ant-design/icons-vue';
+import { CloseOutlined, DeleteOutlined, LeftOutlined, RightOutlined, SearchOutlined, PlayCircleOutlined } from '@ant-design/icons-vue';
 import { Modal, message } from 'ant-design-vue';
 import { useApiStore } from '@/store';
 
@@ -273,7 +275,13 @@ onUnmounted(() => { closed = true; });
 @import "../feed/feed.less";
 </style>
 <style scoped>
-:global(.author-wall .ant-drawer-content) { border: 0; border-radius: 0 !important; }
+.my-douyin.standalone.profile-view {
+  box-sizing: border-box;
+  height: 86vh;
+  height: 86dvh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
 .selection {
   position: sticky;
   z-index: 2;

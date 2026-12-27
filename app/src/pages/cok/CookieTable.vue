@@ -69,7 +69,7 @@ function selectAccount(key: string, remember = true) {
   copyObject(form, drafts.get(activeAccountKey.value) || record);
   form._isNew = activeAccountKey.value === NEW_ACCOUNT;
   cookieId.value = record?.id || '';
-  void nextTick(() => formModel.value?.clearValidate());
+  void nextTick(() => accountForms.get(activeAccountKey.value)?.clearValidate());
 }
 function addNew() { selectAccount(NEW_ACCOUNT); }
 function cancel() {
@@ -139,8 +139,12 @@ function reset() {
   return newCookie(form);
 }
 
-const formModel = ref<FormInstance>();
-const setFormModel = (instance: any) => { formModel.value = instance || undefined; };
+// A previous tab can unmount after the next tab has registered its form.
+const accountForms = new Map<string, FormInstance>();
+function setFormModel(key: string, instance: unknown) {
+  if (instance) accountForms.set(key, instance as FormInstance);
+  else accountForms.delete(key);
+}
 const showCookieEditor = ref(false);
 const cookieEditorDraft = ref('');
 let cookieEditorAccountKey = '';
@@ -229,10 +233,21 @@ const confirmFastResetCookie = async () => {
 const formLoading = ref(false);
 
 async function submit() {
-  if (formLoading.value || !formModel.value) return;
+  if (loading.value || formLoading.value) return;
+  const key = activeAccountKey.value;
   formLoading.value = true;
   try {
-    await formModel.value.validateFields();
+    await nextTick();
+    const current = accountForms.get(key);
+    if (!current || key !== activeAccountKey.value) {
+      message.error('账号表单尚未就绪，请重新选择账号后保存');
+      return;
+    }
+    await current.validateFields();
+    if (key !== activeAccountKey.value || current !== accountForms.get(key)) {
+      message.warning('账号表单已切换，请确认配置后重新保存');
+      return;
+    }
     const payload = JSON.parse(JSON.stringify(form));
     const response = await useApiStore().UpdateConfig(payload);
     if (response.code !== 0) throw new Error(response.message || '保存失败');
@@ -242,7 +257,13 @@ async function submit() {
     await GetRecords(savedId, true);
     message.success('保存成功，同步任务将在5-10秒后重新启动...');
   } catch (error: any) {
-    if (!error?.errorFields) message.error(error?.message || '保存失败，请检查网络后重试', 8);
+    if (error?.errorFields) {
+      const first = error.errorFields[0];
+      message.error(first?.errors?.[0] || '表单校验未通过，请检查输入后重新保存');
+      if (first?.name) accountForms.get(key)?.scrollToField(first.name);
+    } else {
+      message.error(error?.message || '保存失败，请检查网络后重试', 8);
+    }
   } finally { formLoading.value = false; }
 }
 
@@ -609,8 +630,8 @@ const saveDrawerData = () => {
                 <a-button danger :disabled="loading || formLoading || resetCookieLoading" @click="deleted(activeAccount.id || '')"><DeleteOutlined />删除账号</a-button>
               </div>
             </div>
-    <a-form :ref="setFormModel" class="account-config-form" :model="form" :label-col="{ xs: { span: 24 }, sm: { span: 5 }, lg: { span: 3 } }" :wrapper-col="{ xs: { span: 24 }, sm: { span: 19 }, lg: { span: 21 } }">
-      <a-form-item label="Cookie名称" required name="userName">
+    <a-form :ref="instance => setFormModel(tab.key, instance)" class="account-config-form" :model="form" :label-col="{ xs: { span: 24 }, sm: { span: 5 }, lg: { span: 3 } }" :wrapper-col="{ xs: { span: 24 }, sm: { span: 19 }, lg: { span: 21 } }">
+      <a-form-item label="Cookie名称" required name="userName" :rules="[{ required: true, whitespace: true, message: '请填写 Cookie 名称' }]">
         <a-input v-model:value="form.userName" />
       </a-form-item>
       <a-form-item label="id" required name="id" v-show="false">
