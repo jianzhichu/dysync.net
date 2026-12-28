@@ -1074,7 +1074,7 @@ namespace dy.net.job
                 .ToList();
 
             // 每页批量预取，避免在 HDD 上为每条视频发起多次 SQLite 随机查询。
-            var deletedAwemeIds = await douyinCommonService.GetDeletedVideoIds(awemeIds);
+            var deletedAwemeIds = await douyinCommonService.GetDeletedVideoIds(awemeIds, cookie.Id, VideoType);
             var existingVideos = (await douyinVideoService.GetByAwemeIds(awemeIds))
                 .GroupBy(x => x.AwemeId)
                 .ToDictionary(x => x.Key, x => x.First());

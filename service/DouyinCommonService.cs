@@ -174,7 +174,11 @@ namespace dy.net.service
             return count > 0;
         }
 
-        internal async Task<HashSet<string>> GetDeletedVideoIds(IEnumerable<string> videoIds)
+        /// <summary>
+        /// 返回本次不应再下载的作品 ID：永久删除黑名单，加上库管理清理留下的抑制记录。
+        /// 抑制记录按账号与来源类型匹配，只拦被清理的那一条收录，不会影响同一作品保留在别处的副本。
+        /// </summary>
+        internal async Task<HashSet<string>> GetDeletedVideoIds(IEnumerable<string> videoIds, string cookieId = null, VideoTypeEnum? videoType = null)
         {
             var ids = videoIds?
                 .Where(x => !string.IsNullOrWhiteSpace(x))
@@ -191,7 +195,15 @@ namespace dy.net.service
                 .Select(x => x.ViedoId)
                 .ToListAsync();
 
-            return deletedIds.ToHashSet();
+            var typeValue = videoType.HasValue ? (int?)videoType.Value : null;
+            var suppressedIds = await sqlSugarClient.Queryable<LibraryTombstone>()
+                .Where(x => ids.Contains(x.AwemeId))
+                .WhereIF(!string.IsNullOrWhiteSpace(cookieId), x => x.CookieId == cookieId)
+                .WhereIF(typeValue.HasValue, x => x.ViedoType == typeValue.Value)
+                .Select(x => x.AwemeId)
+                .ToListAsync();
+
+            return deletedIds.Concat(suppressedIds).ToHashSet();
         }
 
         /// <summary>
