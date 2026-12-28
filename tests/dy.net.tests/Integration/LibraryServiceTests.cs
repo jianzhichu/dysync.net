@@ -16,7 +16,16 @@ public class LibraryServiceTests : SqliteTestBase
     {
         _mediaRoot = Path.Combine(Path.GetTempPath(), "dy-library-tests-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(_mediaRoot);
-        Db.Insertable(new AppConfig { Id = "cfg", StorageExpansionRoots = "[]" }).ExecuteCommand();
+        Db.Insertable(new AppConfig
+        {
+            Id = "cfg",
+            StorageExpansionRoots = "[]",
+            FollowedTitleTemplate = "",
+            FollowedTitleSeparator = "",
+            FullFollowedTitleTemplate = "",
+            AudioExportPath = "",
+            PriorityLevel = ""
+        }).ExecuteCommand();
         Db.Insertable(new DouyinCookie
         {
             Id = "ck1",
