@@ -727,7 +727,7 @@ namespace dy.net.service
 
             foreach (var group in withPath.Where(x => !string.IsNullOrWhiteSpace(x.AwemeId)).GroupBy(x => x.AwemeId).Where(g => g.Count() > 1))
             {
-                var items = OrderForKeep(group.Select(ToDuplicateItem)).ToList();
+                var items = OrderForKeep(group.Select(x => ToDuplicateItem(x, null))).ToList();
                 result.Groups.Add(new LibraryDuplicateGroup
                 {
                     Key = "aweme:" + group.Key,
