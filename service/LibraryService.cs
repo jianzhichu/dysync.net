@@ -580,6 +580,7 @@ namespace dy.net.service
                     Directory.CreateDirectory(Path.GetDirectoryName(newFolder));
                     Directory.Move(oldFolder, newFolder);
                     moved = true;
+                    TryDeleteEmptyParent(oldFolder);
                 }
 
                 if (!string.Equals(oldStem, newStem, StringComparison.Ordinal))
@@ -682,6 +683,27 @@ namespace dy.net.service
                 result.Message = ex.Message;
                 await LogOperationAsync(batchId, action, video.Id, video.AwemeId, plan.OldVideoPath, plan.NewVideoPath, "failed", ex.Message);
                 return result;
+            }
+        }
+
+        private static void TryDeleteEmptyParent(string movedFolder)
+        {
+            try
+            {
+                var parent = Path.GetDirectoryName(movedFolder);
+                if (string.IsNullOrWhiteSpace(parent))
+                {
+                    return;
+                }
+
+                if (Directory.Exists(parent) && !Directory.EnumerateFileSystemEntries(parent).Any())
+                {
+                    Directory.Delete(parent);
+                }
+            }
+            catch (Exception ex)
+            {
+                Serilog.Log.Debug(ex, "删除空的来源目录失败：{Path}", movedFolder);
             }
         }
 

@@ -123,7 +123,8 @@ public class LibraryServiceTests : SqliteTestBase
         var updated = Db.Queryable<DouyinVideo>().Where(x => x.Id == video.Id).First();
         Assert.Equal(Path.Combine(expectedFolder, "作品1.mp4"), updated.VideoSavePath);
         var saved = JsonConvert.DeserializeObject<List<string>>(updated.SavedFiles) ?? new List<string>();
-        Assert.Contains(Path.Combine(expectedFolder, "作品1.nfo"), saved);
+        Assert.Contains(Path.Combine(expectedFolder, "作品1.mp4"), saved);
+        Assert.DoesNotContain(Path.Combine(_mediaRoot, "collect", "张三", "作品1", "作品1.mp4"), saved);
     }
 
     [Fact]
