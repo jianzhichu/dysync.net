@@ -278,7 +278,7 @@ namespace dy.net.service
                 .OrderBy(x => x.Severity == "danger" ? 0 : x.Severity == "warn" ? 1 : x.Severity == "info" ? 2 : 3)
                 .ToList();
             progress?.Invoke(10, 10, "体检完成");
-            return JsonConvert.SerializeObject(report);
+            return LibraryTaskJson.Serialize(report);
         }
 
         private static void AddHealthItem(

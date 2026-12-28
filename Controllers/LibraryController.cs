@@ -314,7 +314,7 @@ public sealed class LibraryController : ControllerBase
             async (service, progress, control) =>
             {
                 var result = await service.ScanDuplicatesCoreAsync(includePerceptual, progress, control);
-                return Newtonsoft.Json.JsonConvert.SerializeObject(result);
+                return LibraryTaskJson.Serialize(result);
             });
         return ApiResult.Success(task);
     }

@@ -778,10 +778,23 @@ function taskStatusColor(status: string, paused = false) {
   return 'default';
 }
 
+function camelizeKeys(value: any): any {
+  if (Array.isArray(value)) return value.map(camelizeKeys);
+  if (value && typeof value === 'object') {
+    const out: Record<string, any> = {};
+    Object.keys(value).forEach((key) => {
+      out[key.charAt(0).toLowerCase() + key.slice(1)] = camelizeKeys(value[key]);
+    });
+    return out;
+  }
+  return value;
+}
+
 function parseTaskResult(task: any) {
   if (!task?.resultJson) return null;
   try {
-    return JSON.parse(task.resultJson);
+    // 任务结果统一按 camelCase 解析，兼容历史版本存下的 PascalCase 结果
+    return camelizeKeys(JSON.parse(task.resultJson));
   } catch {
     return null;
   }

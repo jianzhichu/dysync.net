@@ -796,7 +796,7 @@ namespace dy.net.service
             var targets = missingAll.Where(x => idFilter == null || idFilter.Contains(x.Id)).ToList();
             if (targets.Count == 0)
             {
-                return JsonConvert.SerializeObject(new LibraryBatchResultDto { Message = "没有需要清理的缺失记录" });
+                return LibraryTaskJson.Serialize(new LibraryBatchResultDto { Message = "没有需要清理的缺失记录" });
             }
 
             var ratio = allVideos.Count == 0 ? 0 : (double)missingAll.Count / allVideos.Count;
@@ -871,7 +871,7 @@ namespace dy.net.service
                 }
 
                 result.Message = "缺失记录清理完成：清理 " + result.Cleaned + "，跳过 " + result.Skipped + "，失败 " + result.Failed;
-                return JsonConvert.SerializeObject(result);
+                return LibraryTaskJson.Serialize(result);
             });
         }
 
@@ -1085,7 +1085,7 @@ namespace dy.net.service
                 }
 
                 result.Message = "批量删除完成：清理 " + result.Cleaned + "，跳过 " + result.Skipped + "，失败 " + result.Failed;
-                return JsonConvert.SerializeObject(result);
+                return LibraryTaskJson.Serialize(result);
             });
         }
 
@@ -1159,7 +1159,7 @@ namespace dy.net.service
                 }
 
                 Serilog.Log.Information("[库管理] 历史文件迁移完成：成功 {Ok}，失败 {Fail}，跳过 {Skip}，批次 {Batch}", result.Succeeded, result.Failed, plan.SkipCount, batchId);
-                return JsonConvert.SerializeObject(result);
+                return LibraryTaskJson.Serialize(result);
             });
         }
 

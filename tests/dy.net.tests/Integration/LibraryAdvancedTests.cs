@@ -387,4 +387,28 @@ public class LibraryAdvancedTests : SqliteTestBase
         Assert.Equal("新名", updated.Author);
         Assert.True(Directory.Exists(Path.Combine(_root, "collect", "旧名", "作品1")));
     }
+
+    [Fact]
+    public void TaskResultJson_UsesCamelCaseKeys()
+    {
+        var json = LibraryTaskJson.Serialize(new LibraryHealthReportDto
+        {
+            VideoCount = 1,
+            DangerCount = 2,
+            Items = new List<LibraryHealthItemDto>
+            {
+                new() { Key = "missing_files", Severity = "warn", FixTab = "videos-missing" },
+            },
+        });
+
+        Assert.Contains("\"videoCount\":", json);
+        Assert.Contains("\"dangerCount\":", json);
+        Assert.Contains("\"fixTab\":", json);
+        Assert.DoesNotContain("\"VideoCount\"", json);
+        Assert.DoesNotContain("\"FixTab\"", json);
+
+        var back = JsonConvert.DeserializeObject<LibraryHealthReportDto>(json);
+        Assert.Equal(1, back.VideoCount);
+        Assert.Equal("videos-missing", back.Items[0].FixTab);
+    }
 }
