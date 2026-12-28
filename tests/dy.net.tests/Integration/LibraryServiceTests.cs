@@ -29,9 +29,20 @@ public class LibraryServiceTests : SqliteTestBase
         Db.Insertable(new DouyinCookie
         {
             Id = "ck1",
+            MyUserId = "uid",
+            UserName = "tester",
+            Cookies = "",
+            SecUserId = "sec",
             SavePath = Path.Combine(_mediaRoot, "collect"),
             FavSavePath = Path.Combine(_mediaRoot, "favorite"),
-            UpSavePath = Path.Combine(_mediaRoot, "followed")
+            UpSavePath = Path.Combine(_mediaRoot, "followed"),
+            MixPath = Path.Combine(_mediaRoot, "mix"),
+            SeriesPath = Path.Combine(_mediaRoot, "series"),
+            FavoritePageCursor = "",
+            FavoriteBoundaryAwemeId = "",
+            CollectPageCursor = "",
+            CollectBoundaryAwemeId = "",
+            StatusMsg = ""
         }).ExecuteCommand();
     }
 
