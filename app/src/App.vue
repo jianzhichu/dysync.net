@@ -22,7 +22,8 @@
 
 <script lang="ts" setup>
 import { reactive, ref, computed, onMounted, onUnmounted } from 'vue';
-import { ConfigProvider as AntConfigProvider } from 'ant-design-vue';
+import { ConfigProvider as AntConfigProvider, Modal } from 'ant-design-vue';
+import http from '@/store/http';
 import zhCN from 'ant-design-vue/es/locale/zh_CN';
 import { useRouter } from 'vue-router';
 import { useAccountStore, useMenuStore, useSettingStore, storeToRefs, useApiStore } from '@/store';
@@ -94,6 +95,29 @@ function openDashboardFromLogo(event: MouseEvent) {
 }
 
 onUnmounted(() => document.removeEventListener('click', openDashboardFromLogo));
+async function checkLibraryTasks() {
+  try {
+    const res: any = await http.request<string, any>('/api/library/tasks/unacked', 'get');
+    const list = Array.isArray(res?.data) ? res.data : [];
+    if (!list.length) return;
+    Modal.info({
+      title: '视频管理后台任务已完成',
+      width: 520,
+      content: list
+        .map((t: any) => `${t.title || t.type}：${t.status === 'done' ? '已完成' : '失败'}，${t.message || ''}`)
+        .join('；'),
+      okText: '知道了',
+      onOk: () => {
+        list.forEach((t: any) => {
+          http.request('/api/library/tasks/' + t.id + '/ack', 'post_json', {}).catch(() => null);
+        });
+      },
+    });
+  } catch {
+    // 未登录或旧版本后端时忽略
+  }
+}
+
 onMounted(() => {
   document.addEventListener('click', openDashboardFromLogo);
   useApiStore()
@@ -101,6 +125,7 @@ onMounted(() => {
     .then((res) => {
       if (res.code === 0) {
         user.name = res.data?.userName;
+        checkLibraryTasks();
       }
     });
 });

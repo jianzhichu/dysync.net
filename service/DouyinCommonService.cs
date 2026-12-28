@@ -20,6 +20,44 @@ namespace dy.net.service
         {
             return sqlSugarClient.Queryable<AppConfig>().First();
         }
+
+        /// <summary>
+        /// 读取库管理设置（统一下载根、目录结构、回收站），没有记录时返回默认值。
+        /// </summary>
+        public LibrarySetting GetLibrarySetting()
+        {
+            var row = sqlSugarClient.Queryable<LibrarySetting>().First();
+            return LibraryStorage.Normalize(row);
+        }
+
+        /// <summary>
+        /// 读取关注备注名，优先匹配同一作者 ID 的最近一条。
+        /// </summary>
+        public string GetFollowRemark(string uperId)
+        {
+            if (string.IsNullOrWhiteSpace(uperId))
+            {
+                return null;
+            }
+
+            var remark = sqlSugarClient.Queryable<FollowRemark>()
+                .Where(x => x.UperId == uperId)
+                .OrderByDescending(x => x.UpdatedAt)
+                .Select(x => x.RemarkName)
+                .First();
+            if (!string.IsNullOrWhiteSpace(remark))
+            {
+                return remark.Trim();
+            }
+
+            // 系统没有手工备注时，回退到抖音客户端同步过来的备注名
+            var douyinRemark = sqlSugarClient.Queryable<DouyinFollowed>()
+                .Where(x => x.UperId == uperId && x.DouyinRemarkName != null && x.DouyinRemarkName != "")
+                .OrderByDescending(x => x.LastSyncTime)
+                .Select(x => x.DouyinRemarkName)
+                .First();
+            return string.IsNullOrWhiteSpace(douyinRemark) ? null : douyinRemark.Trim();
+        }
         /// <summary>
         /// 初始化并返回配置
         /// </summary>

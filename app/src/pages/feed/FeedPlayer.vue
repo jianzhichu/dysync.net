@@ -1,5 +1,6 @@
 <script lang="ts" setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
+import http from '@/store/http';
 
 // 与后端 DouyinFeedItemDto 保持一致
 export interface FeedItem {
@@ -29,6 +30,8 @@ const emit = defineEmits<{
 
 const MUTED_KEY = 'dysync:feed:muted';
 const AUTO_NEXT_KEY = 'dysync:feed:autoNext';
+const SPEED_KEY = 'dysync:feed:speed';
+const SPEEDS = [1, 1.5, 2, 0.75];
 // 滚轮和触控板一次滑动会连续触发很多事件，切一条之后锁一小段时间
 const WHEEL_LOCK = 650;
 // 还剩几条没看时提前加载下一页
@@ -54,8 +57,25 @@ function writeFlag(key: string, value: boolean) {
 const scroller = ref<HTMLElement | null>(null);
 const current = ref(Math.min(Math.max(props.startIndex, 0), Math.max(props.items.length - 1, 0)));
 const paused = ref(false);
-const muted = ref(readFlag(MUTED_KEY, false));
+const muted = ref(readFlag(MUTED_KEY, true));
 const autoNext = ref(readFlag(AUTO_NEXT_KEY, true));
+function readSpeed() {
+  try {
+    const value = Number(localStorage.getItem(SPEED_KEY));
+    return Number.isFinite(value) && value >= 0.5 && value <= 3 ? value : 1;
+  } catch {
+    return 1;
+  }
+}
+function writeSpeed(value: number) {
+  try {
+    localStorage.setItem(SPEED_KEY, String(value));
+  } catch {
+    // 忽略本地存储不可用
+  }
+}
+const speed = ref(readSpeed());
+const speedLabel = computed(() => `${speed.value}x`);
 // 浏览器不允许带声音自动播放时会被迫静音，这时提示用户点一下开声音
 const forcedMute = ref(false);
 const currentTime = ref(0);
@@ -82,7 +102,9 @@ const isNear = (index: number) => Math.abs(index - current.value) <= 1;
 
 function setVideoRef(id: string, el: unknown) {
   if (el) {
-    videoEls.set(id, el as HTMLVideoElement);
+    const video = el as HTMLVideoElement;
+    videoEls.set(id, video);
+    video.playbackRate = speed.value;
     if (currentItem.value?.id === id) syncPlayback();
   } else {
     videoEls.delete(id);
@@ -104,6 +126,7 @@ function syncPlayback() {
   if (!el || paused.value) return;
 
   el.muted = muted.value;
+  el.playbackRate = speed.value;
   const playing = el.play();
   if (playing) {
     playing.catch(() => {
@@ -177,11 +200,61 @@ function toggleMute() {
   writeFlag(MUTED_KEY, muted.value);
   const el = currentVideo();
   if (el) el.muted = muted.value;
+  savePlaybackPrefs();
 }
 
 function toggleAutoNext() {
   autoNext.value = !autoNext.value;
   writeFlag(AUTO_NEXT_KEY, autoNext.value);
+  savePlaybackPrefs();
+}
+
+function cycleSpeed() {
+  const index = SPEEDS.indexOf(speed.value);
+  speed.value = SPEEDS[(index + 1) % SPEEDS.length];
+  writeSpeed(speed.value);
+  videoEls.forEach((el) => {
+    el.playbackRate = speed.value;
+  });
+  savePlaybackPrefs();
+}
+
+let playbackSaveTimer: ReturnType<typeof setTimeout> | null = null;
+function savePlaybackPrefs() {
+  if (playbackSaveTimer) clearTimeout(playbackSaveTimer);
+  playbackSaveTimer = setTimeout(() => {
+    http
+      .request<string, any>('/api/library/playback', 'post_json', {
+        playbackAutoNext: autoNext.value,
+        playbackMuted: muted.value,
+        playbackSpeed: speed.value,
+      })
+      .catch(() => null);
+  }, 300);
+}
+
+async function loadPlaybackPrefs() {
+  try {
+    const res: any = await http.request<string, any>('/api/library/settings', 'get');
+    if (res?.code !== 0 || !res.data) return;
+    const data = res.data;
+    const serverMuted = data.playbackMuted ?? true;
+    const serverAutoNext = data.playbackAutoNext ?? true;
+    const serverSpeed = Number(data.playbackSpeed) >= 0.5 && Number(data.playbackSpeed) <= 3 ? Number(data.playbackSpeed) : 1;
+    muted.value = serverMuted;
+    autoNext.value = serverAutoNext;
+    speed.value = serverSpeed;
+    writeFlag(MUTED_KEY, muted.value);
+    writeFlag(AUTO_NEXT_KEY, autoNext.value);
+    writeSpeed(speed.value);
+    videoEls.forEach((el) => {
+      el.playbackRate = speed.value;
+    });
+    const el = currentVideo();
+    if (el) el.muted = muted.value;
+  } catch {
+    // 读取服务端偏好失败时沿用本地默认值
+  }
 }
 
 function onTimeUpdate(item: FeedItem, e: Event) {
@@ -191,8 +264,10 @@ function onTimeUpdate(item: FeedItem, e: Event) {
 
 function onMetadata(item: FeedItem, e: Event) {
   if (item.id !== currentItem.value?.id) return;
-  const value = (e.target as HTMLVideoElement).duration;
+  const el = e.target as HTMLVideoElement;
+  const value = el.duration;
   duration.value = Number.isFinite(value) ? value : 0;
+  el.playbackRate = speed.value;
 }
 
 function onEnded(item: FeedItem) {
@@ -321,6 +396,7 @@ onMounted(() => {
   document.body.style.overflow = 'hidden';
   window.addEventListener('keydown', onKeydown);
   window.addEventListener('resize', onResize);
+  loadPlaybackPrefs();
   nextTick(() => {
     goTo(current.value, false);
     syncPlayback();
@@ -332,6 +408,7 @@ onBeforeUnmount(() => {
   document.body.style.overflow = previousBodyOverflow;
   window.removeEventListener('keydown', onKeydown);
   window.removeEventListener('resize', onResize);
+  if (playbackSaveTimer) clearTimeout(playbackSaveTimer);
   if (scrollFrame) cancelAnimationFrame(scrollFrame);
   videoEls.forEach((el) => el.pause());
   videoEls.clear();
@@ -404,6 +481,11 @@ onBeforeUnmount(() => {
                   <path d="M17 2l4 4-4 4" /><path d="M3 11V9a4 4 0 0 1 4-4h14" /><path d="M7 22l-4-4 4-4" /><path d="M21 13v2a4 4 0 0 1-4 4H3" />
                 </svg>
                 <span>{{ autoNext ? '连播' : '单条循环' }}</span>
+              </button>
+
+              <button type="button" class="feed-action" @click="cycleSpeed" :title="'切换倍速，当前 ' + speedLabel">
+                <span class="feed-speed-badge">{{ speedLabel }}</span>
+                <span>倍速</span>
               </button>
 
               <button type="button" class="feed-action feed-nav" :disabled="current === 0" aria-label="上一条" @click="goTo(current - 1)">
@@ -675,6 +757,20 @@ onBeforeUnmount(() => {
   .feed-nav {
     display: none;
   }
+}
+
+.feed-speed-badge {
+  display: grid;
+  place-items: center;
+  min-width: 30px;
+  height: 26px;
+  padding: 0 4px;
+  border: 1.5px solid currentColor;
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
 }
 
 .feed-top {

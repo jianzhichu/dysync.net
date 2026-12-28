@@ -37,7 +37,7 @@
         </a-button>
       </div>
     </div>
-    <a-table class="follow-record-table" size="small" bordered row-key="id" :columns="followColumns" :data-source="currentTabData" :pagination="followPagination" :loading="loading" table-layout="fixed" :scroll="{ x: 1120 }" @change="changeFollowPage">
+    <a-table class="follow-record-table" size="small" bordered row-key="id" :columns="followColumns" :data-source="currentTabData" :pagination="followPagination" :loading="loading" table-layout="fixed" :scroll="{ x: 1340 }" @change="changeFollowPage">
       <template #bodyCell="{ column, record: item }">
         <div v-if="column.key === 'author'" class="follow-author">
           <button type="button" class="follow-avatar" @click="goDouyinUp(item)" :aria-label="`打开${item.uperName}的抖音主页`" title="打开抖音主页">
@@ -66,6 +66,19 @@
             </template>
           </template>
           <span v-else class="follow-muted">—</span>
+        </div>
+        <div v-else-if="column.key === 'remark'" class="follow-folder">
+          <div v-if="item.isEditingRemark" class="edit-input-group">
+            <a-input v-model:value="item.remarkName" placeholder="备注名（可搜索、可用于命名）" @keypress.enter="() => saveRemark(item)" maxlength="30" :disabled="item.isSaving" />
+            <a-button type="text" @click="() => saveRemark(item)" :disabled="item.isSaving" title="保存备注名" aria-label="保存备注名"><SaveOutlined /></a-button>
+          </div>
+          <template v-else>
+            <span class="follow-folder-text" :title="item.remarkName || item.douyinRemarkName || '未设置备注名'">
+              {{ item.remarkName || item.douyinRemarkName || '未设置' }}
+            </span>
+            <a-tag v-if="!item.remarkName && item.douyinRemarkName" color="blue" style="margin-left: 4px">抖音</a-tag>
+            <a-button type="text" @click="() => editRemark(item)" title="编辑备注名" :disabled="item.isSaving" aria-label="编辑备注名"><EditOutlined /></a-button>
+          </template>
         </div>
         <template v-else-if="column.key === 'quality'">
           <a-switch v-if="item.openSync" v-model:checked="item.downloadOriginalQuality" size="small" @change="(checked) => handleOriginalQualityChange(item, checked)" :aria-label="`${item.uperName}原画下载`" />
@@ -117,6 +130,7 @@
 import { ref, computed, onMounted, onUnmounted, UnwrapRef, reactive, nextTick, Ref } from 'vue';
 import { message, Spin, Empty, Tooltip, Modal, Form, FormInstance, Popconfirm } from 'ant-design-vue';
 import { useApiStore } from '@/store';
+import http from '@/store/http';
 import AuthorAutocomplete from '@/components/AuthorAutocomplete.vue';
 // 顶部新增导入
 import { useRouter } from 'vue-router';
@@ -149,7 +163,11 @@ interface FollowItem {
   downloadOriginalQuality: boolean;
   openSync: boolean;
   savePath?: string;
+  remarkName?: string;
+  /** 抖音关注列表中读取到的备注名，只读展示；手工备注优先 */
+  douyinRemarkName?: string;
   isEditing: boolean;
+  isEditingRemark?: boolean;
   isSaving?: boolean;
   uperId?: string; // 原userId改为uperId
   douyinNo?: string;
@@ -305,6 +323,7 @@ const followColumns = [
   { title: '博主', key: 'author', width: 260 },
   { title: '签名', key: 'signature', ellipsis: true },
   { title: '保存文件夹', key: 'folder', width: 240 },
+  { title: '备注名', key: 'remark', width: 180 },
   { title: '原画', key: 'quality', width: 70, align: 'center' as const },
   { title: '全量', key: 'fullSync', width: 70, align: 'center' as const },
   { title: '同步', key: 'sync', width: 86, align: 'center' as const },
@@ -345,7 +364,7 @@ async function GetFollows(isReset = false): Promise<void> {
     }
     followTotal.value = total;
     followData.value = (Array.isArray(response.data?.data) ? response.data.data : []).map((item: FollowItem) => ({
-      ...item, isSaving: false, isEditing: false, uperId: item.uperId || item.id, isNoFollowed: item.isNoFollowed ?? false
+      ...item, isSaving: false, isEditing: false, isEditingRemark: false, remarkName: item.remarkName || '', uperId: item.uperId || item.id, isNoFollowed: item.isNoFollowed ?? false
     }));
     if (!params.followUserName && !params.openSync && !params.fullSync && !params.unOpen) {
       const tab = tabList.value.find(item => item.key === params.mySelfId);
@@ -459,6 +478,49 @@ const uploadSyncStatus = (item: FollowItem) => {
       console.error('保存失败', err);
       message.error('保存失败，请重试');
     })
+    .finally(() => {
+      item.isSaving = false;
+    });
+};
+
+// 编辑与保存备注名
+const editRemark = (item: FollowItem) => {
+  if (item.isSaving) return;
+  item.isEditingRemark = true;
+};
+
+const saveRemark = (item: FollowItem) => {
+  if (item.isSaving) return;
+  item.isSaving = true;
+  http
+    .request<string, any>('/api/library/follow-remarks/set', 'post_json', {
+      mySelfId: item.mySelfId,
+      uperId: item.uperId,
+      remarkName: item.remarkName || '',
+    })
+    .then((res: any) => {
+      if (res?.code === 0) {
+        message.success('备注名已保存');
+        item.isEditingRemark = false;
+        const videoCount = Number(res.data?.videoCount || 0);
+        if (item.remarkName && videoCount > 0) {
+          const authorId = item.uperId;
+          const authorName = item.remarkName || item.uperName;
+          Modal.confirm({
+            title: '是否按新名称整理该作者的历史视频？',
+            content: `该作者有 ${videoCount} 条历史视频，是否按新名称整理？整理会预览后执行，可回滚。`,
+            okText: '去整理',
+            cancelText: '稍后再说',
+            onOk: () => {
+              router.push({ path: '/library', query: { tab: 'organize', authorId, authorName } });
+            },
+          });
+        }
+      } else {
+        message.error('保存失败：' + (res?.message || '未知错误'));
+      }
+    })
+    .catch(() => message.error('保存失败，请重试'))
     .finally(() => {
       item.isSaving = false;
     });

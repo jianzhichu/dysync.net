@@ -1,4 +1,4 @@
-﻿using dy.net.model.dto;
+using dy.net.model.dto;
 using dy.net.model.entity;
 using dy.net.model.response;
 using dy.net.service;
@@ -54,8 +54,38 @@ namespace dy.net.job
             {
                 authorFolder = $"{DouyinFileNameHelper.SanitizeLinuxFileName(item.Author?.Nickname, item.Author?.Uid, true)}";
             }
+            var setting = GetLibrarySetting();
+            var remark = base.douyinCommonService.GetFollowRemark(item?.Author?.Uid);
+            if (setting.PreferRemarkForNaming && !string.IsNullOrWhiteSpace(remark))
+            {
+                authorFolder = DouyinFileNameHelper.SanitizeLinuxFileName(remark, item?.Author?.Uid, true);
+            }
+
+            var displayAuthor = setting.PreferRemarkForNaming && !string.IsNullOrWhiteSpace(remark) ? remark : item.Author?.Nickname;
+            var videoFolderName = ResolveVideoFolderName(item, displayAuthor, remark, config, setting);
+            var unifiedBase = LibraryStorage.ResolveUnifiedBase(
+                setting,
+                VideoTypeEnum.dy_favorite,
+                LibraryStorage.FromAwemeTimestamp(item?.CreateTime ?? 0),
+                authorFolder,
+                authorHasCustomFolder: false);
+            if (unifiedBase != null)
+            {
+                var unifiedFolder = Path.Combine(unifiedBase, videoFolderName);
+                if (Directory.Exists(unifiedFolder))
+                {
+                    unifiedFolder = Path.Combine(unifiedBase, videoFolderName + "_" + item.AwemeId);
+                }
+                else
+                {
+                    Directory.CreateDirectory(unifiedFolder);
+                }
+
+                return unifiedFolder;
+            }
+
             var storageBasePath = GetStorageBasePath(cookie, config);
-            var folder = Path.Combine(storageBasePath, authorFolder, $"{DouyinFileNameHelper.SanitizeLinuxFileName(item.Desc, item.AwemeId, true)}");
+            var folder = Path.Combine(storageBasePath, authorFolder, videoFolderName);
             if (!Directory.Exists(folder))
             {
                 Directory.CreateDirectory(folder);
@@ -64,7 +94,7 @@ namespace dy.net.job
             {
                 //说明文件夹存在，检查里面有没有文件，如果已经有视频文件了，说明视频标题相同，那么应该重新创建文件夹,+id
 
-                folder = Path.Combine(storageBasePath, authorFolder, $"{DouyinFileNameHelper.SanitizeLinuxFileName(item.Desc, item.AwemeId, true)}" + "_" + item.AwemeId);
+                folder = Path.Combine(storageBasePath, authorFolder, videoFolderName + "_" + item.AwemeId);
             }
             return folder;
         }

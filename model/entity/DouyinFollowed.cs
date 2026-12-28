@@ -25,6 +25,10 @@ namespace dy.net.model.entity
         [SugarColumn(IsNullable = false, Length = 200)]
         public string UperName { get; set; }
 
+        /// <summary>抖音客户端里给该博主设置的备注名（同步关注列表时写入）</summary>
+        [SugarColumn(IsNullable = true, Length = 200)]
+        public string DouyinRemarkName { get; set; }
+
         [SugarColumn(IsNullable = true, Length = 1000)]
         public string UperAvatar { get; set; }
         /// <summary>
@@ -79,5 +83,9 @@ namespace dy.net.model.entity
 
         [SugarColumn(IsNullable = true, Length = 100)]
         public string DouyinNo { get; set; }
+
+        /// <summary>本地维护的备注名，仅用于展示与搜索，不落关注表</summary>
+        [SqlSugar.SugarColumn(IsIgnore = true)]
+        public string RemarkName { get; set; }
     }
 }

@@ -23,7 +23,12 @@ namespace dy.net.model.entity
             typeof(DouyinVideoUp),
             typeof(LibraryOperation),
             typeof(LibraryTombstone),
-            typeof(LibraryHash)
+            typeof(LibraryHash),
+            typeof(LibrarySetting),
+            typeof(LibraryRecycle),
+            typeof(LibraryTask),
+            typeof(FollowRemark),
+            typeof(LibraryPerceptual)
         };
     }
 }

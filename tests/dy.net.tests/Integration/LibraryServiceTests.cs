@@ -112,7 +112,8 @@ public class LibraryServiceTests : SqliteTestBase
 
         var item = Assert.Single(plan.Items);
         Assert.Equal("ready", item.Status);
-        var expectedFolder = Path.Combine(_mediaRoot, "collect", "2025-03", "作品1");
+        // 默认文件夹模板 {title}，作品目录按视频标题重排
+        var expectedFolder = Path.Combine(_mediaRoot, "collect", "2025-03", "标题aw1");
         Assert.Equal(expectedFolder, item.NewFolder);
 
         var result = await service.ApplyPlanAsync(new LibraryPlanRequest { Mode = "month" });
@@ -140,7 +141,7 @@ public class LibraryServiceTests : SqliteTestBase
         });
 
         Assert.Equal(1, result.Succeeded);
-        var folder = Path.Combine(_mediaRoot, "collect", "张三", "作品1");
+        var folder = Path.Combine(_mediaRoot, "collect", "张三", "标题aw1");
         var expectedVideo = Path.Combine(folder, "张三-标题aw1.mp4");
         Assert.True(File.Exists(expectedVideo));
         Assert.True(File.Exists(Path.Combine(folder, "张三-标题aw1.nfo")));
@@ -226,7 +227,7 @@ public class LibraryServiceTests : SqliteTestBase
             }
         });
 
-        Assert.Equal(1, result.Cleaned);
+        Assert.True(result.Cleaned == 1, string.Join(" | ", result.Items.Select(x => x.Action + ":" + x.Message)));
         Assert.Equal(0, result.Failed);
         Assert.NotNull(Db.Queryable<DouyinVideo>().Where(x => x.Id == keep.Id).First());
         Assert.Null(Db.Queryable<DouyinVideo>().Where(x => x.Id == remove.Id).First());

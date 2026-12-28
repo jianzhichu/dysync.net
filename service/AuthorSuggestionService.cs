@@ -23,6 +23,23 @@ public sealed class AuthorSuggestionService
                     .WhereIF(keyword.Length > 0, x => x.UperName.Contains(keyword) || x.DouyinNo.Contains(keyword))
                     .GroupBy(x => x.UperName).OrderBy(x => x.UperName)
                     .Select(x => x.UperName).Take(take).ToListAsync();
+                if (keyword.Length > 0)
+                {
+                    // 备注名同样参与联想搜索
+                    var remarkNames = await db.Queryable<FollowRemark>()
+                        .Where(x => x.RemarkName != null && x.RemarkName != "")
+                        .Where(x => x.RemarkName.Contains(keyword))
+                        .WhereIF(!string.IsNullOrWhiteSpace(accountId), x => x.mySelfId == accountId)
+                        .GroupBy(x => x.RemarkName).OrderBy(x => x.RemarkName)
+                        .Select(x => x.RemarkName).Take(take).ToListAsync();
+                    var douyinRemarks = await db.Queryable<DouyinFollowed>()
+                        .Where(x => x.DouyinRemarkName != null && x.DouyinRemarkName != "")
+                        .Where(x => x.DouyinRemarkName.Contains(keyword))
+                        .WhereIF(!string.IsNullOrWhiteSpace(accountId), x => x.mySelfId == accountId)
+                        .GroupBy(x => x.DouyinRemarkName).OrderBy(x => x.DouyinRemarkName)
+                        .Select(x => x.DouyinRemarkName).Take(take).ToListAsync();
+                    names = names.Concat(remarkNames).Concat(douyinRemarks).Select(n => (n ?? "").Trim()).Where(n => n.Length > 0).Distinct().Take(take).ToList();
+                }
                 break;
             case "audio":
                 names = await db.Queryable<AudioExport>()

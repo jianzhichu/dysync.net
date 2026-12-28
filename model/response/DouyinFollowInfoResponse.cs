@@ -1,4 +1,4 @@
-﻿using Newtonsoft.Json;
+using Newtonsoft.Json;
 
 namespace dy.net.model.response
 {
@@ -123,6 +123,10 @@ namespace dy.net.model.response
 
         [JsonProperty("uid")]
         public string UperId { get; set; }
+
+        /// <summary>抖音客户端里给对方设置的备注名，未设置为空</summary>
+        [JsonProperty("remark_name")]
+        public string RemarkName { get; set; }
     }
 
     /// <summary>

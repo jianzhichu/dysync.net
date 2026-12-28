@@ -18,6 +18,11 @@ public class SmokeTests
         Assert.Contains(typeof(LibraryOperation), BusinessEntityRegistry.Types);
         Assert.Contains(typeof(LibraryTombstone), BusinessEntityRegistry.Types);
         Assert.Contains(typeof(LibraryHash), BusinessEntityRegistry.Types);
-        Assert.Equal(16, BusinessEntityRegistry.Types.Length);
+        Assert.Contains(typeof(LibrarySetting), BusinessEntityRegistry.Types);
+        Assert.Contains(typeof(LibraryRecycle), BusinessEntityRegistry.Types);
+        Assert.Contains(typeof(LibraryTask), BusinessEntityRegistry.Types);
+        Assert.Contains(typeof(FollowRemark), BusinessEntityRegistry.Types);
+        Assert.Contains(typeof(LibraryPerceptual), BusinessEntityRegistry.Types);
+        Assert.Equal(21, BusinessEntityRegistry.Types.Length);
     }
 }

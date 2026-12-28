@@ -1,4 +1,4 @@
-﻿using dy.net.model.dto;
+using dy.net.model.dto;
 using System.Text.RegularExpressions;
 
 namespace dy.net.utils
@@ -21,7 +21,8 @@ namespace dy.net.utils
             string template,
             VideoTitleDataTemplate data,
             string timeFormat = "yyyyMMdd",
-            string emptyPlaceholder = "")
+            string emptyPlaceholder = "",
+            string separator = null)
         {
             // 校验入参
             if (string.IsNullOrWhiteSpace(template))
@@ -37,6 +38,7 @@ namespace dy.net.utils
                 ["FileHash"] = string.IsNullOrWhiteSpace(data.FileHash) ? emptyPlaceholder : data.FileHash,
                 ["Resolution"] = string.IsNullOrWhiteSpace(data.Resolution) ? emptyPlaceholder : data.Resolution,
                 ["Author"] = string.IsNullOrWhiteSpace(DouyinFileNameHelper.KeepChineseLettersAndNumbers(data.Author)) ? emptyPlaceholder : DouyinFileNameHelper.KeepChineseLettersAndNumbers(data.Author),
+                ["Remark"] = string.IsNullOrWhiteSpace(DouyinFileNameHelper.KeepChineseLettersAndNumbers(data.Remark)) ? emptyPlaceholder : DouyinFileNameHelper.KeepChineseLettersAndNumbers(data.Remark),
 
                 // 时间字段（支持空值处理）
                 //["SyncTime"] = data.SyncTime.HasValue ? data.SyncTime.Value.ToString(timeFormat) : emptyPlaceholder,
@@ -55,16 +57,23 @@ namespace dy.net.utils
                 return placeholderMap.TryGetValue(placeholderKey, out var value) ? value : match.Value;
             });
 
-            var fullName = finalTitle.Replace("--", "-");
-
+            // 空占位符和字段里自带的分隔符会产生连续重复分隔符，统一折叠后再限长
+            var fullName = LibraryTemplate.CollapseSeparators(finalTitle.Replace("--", "-"), separator);
             if (fullName.Length > 60)
             {
-                return fullName.Substring(0, 60);
+                fullName = fullName.Substring(0, 60);
+                if (!string.IsNullOrWhiteSpace(separator))
+                {
+                    while (fullName.EndsWith(separator, StringComparison.Ordinal))
+                    {
+                        fullName = fullName.Substring(0, fullName.Length - separator.Length);
+                    }
+                }
+
+                fullName = fullName.Trim('+', '-', '_');
             }
-            else
-            {
-                return fullName;
-            }
+
+            return fullName;
         }
     }
 }

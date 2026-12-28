@@ -193,7 +193,7 @@ const routes: RouteRecordRaw[] = [
   },
   {
     path: '/library',
-    name: '视频库管理',
+    name: '视频管理',
     meta: { icon: 'FolderOpenOutlined', view: 'self', target: '_self', renderMenu: true, cacheable: false },
     component: () => import('@/pages/library/index.vue'),
   },
