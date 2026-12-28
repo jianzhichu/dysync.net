@@ -20,7 +20,15 @@ namespace dy.net.model.entity
             typeof(DouyinVideoCategoryStatistic),
             typeof(DouyinVideoAuthorStatistic),
             typeof(DouyinVideoDelete),
-            typeof(DouyinVideoUp)
+            typeof(DouyinVideoUp),
+            typeof(LibraryOperation),
+            typeof(LibraryTombstone),
+            typeof(LibraryHash),
+            typeof(LibrarySetting),
+            typeof(LibraryRecycle),
+            typeof(LibraryTask),
+            typeof(FollowRemark),
+            typeof(LibraryPerceptual)
         };
     }
 }

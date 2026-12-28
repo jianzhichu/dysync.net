@@ -16,6 +16,7 @@ namespace dy.net.job
         private readonly DouyinHttpClientService _douyinService;
         private readonly DouyinFollowService _followService;
         private readonly DouyinCommonService _douyinCommonService;
+        private readonly LibraryService _libraryService;
 
         // 常量定义
         private const string DEFAULT_FOLLOW_COUNT = "20";
@@ -35,13 +36,15 @@ namespace dy.net.job
             DouyinHttpClientService douyinService,
             DouyinFollowService followService,
             DouyinCommonService douyinCommonService,
-            DouyinCollectCateService douyinCollectCateService)
+            DouyinCollectCateService douyinCollectCateService,
+            LibraryService libraryService)
         {
             _dyCookieService = dyCookieService;
             _douyinService = douyinService;
             _followService = followService;
             _douyinCommonService = douyinCommonService;
             _douyinCollectCateService = douyinCollectCateService;
+            _libraryService = libraryService;
         }
 
         public async Task Execute(IJobExecutionContext context)
@@ -331,6 +334,16 @@ namespace dy.net.job
             }
             if (logBatch)
                 Log.Information($"[{cookie.UserName}][{LOG_TAG_FOLLOW}]批次同步完成 新增:{add} 更新:{update} 成功:{succ} 批次:{followList.Count}");
+
+            // 作者在抖音改名后的策略：默认仅提醒（不处理），按设置可自动统一库内作者名或自动改名并整理目录
+            try
+            {
+                await _libraryService.HandleFollowSyncAuthorPolicyAsync(followList);
+            }
+            catch (Exception ex)
+            {
+                Log.Warning(ex, $"[{cookie.UserName}][{LOG_TAG_FOLLOW}]按设置处理作者改名失败");
+            }
         }
         #endregion
 

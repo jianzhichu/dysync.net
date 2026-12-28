@@ -1,4 +1,4 @@
-﻿using dy.net.model.dto;
+using dy.net.model.dto;
 using dy.net.model.entity;
 using dy.net.model.response;
 using dy.net.service;
@@ -57,10 +57,49 @@ namespace dy.net.job
                 authorFolder = DouyinFileNameHelper.SanitizeLinuxFileName(item?.Author?.Nickname, item?.Author?.Uid, true);
             }
 
-            // 3. 提取重复的视频文件夹名（避免重复调用方法）
-            string videoFolderName = DouyinFileNameHelper.SanitizeLinuxFileName(item?.Desc, item?.AwemeId, true);
+            // 3. 备注名命名（可选）：没有自定义文件夹且设置里开启“优先用备注名”时，作者目录用备注名
+            var authorId = item?.Author?.Uid;
+            var hasCustomFolder = !string.IsNullOrWhiteSpace(saveFolder);
+            var setting = GetLibrarySetting();
+            var remark = base.douyinCommonService.GetFollowRemark(authorId);
+            if (!hasCustomFolder && setting.PreferRemarkForNaming && !string.IsNullOrWhiteSpace(remark))
+            {
+                authorFolder = UserPathGuard.ValidateFileName(DouyinFileNameHelper.SanitizeLinuxFileName(remark, authorId, true), "保存文件夹");
+            }
 
-            // 4. 简化文件夹路径拼接+存在判断（核心逻辑不变）
+            // 4. 按文件夹模板生成作品文件夹名（默认 {title} 保持原逻辑）
+            var displayAuthor = item?.Author?.Nickname;
+            if (setting.PreferRemarkForNaming && !string.IsNullOrWhiteSpace(remark))
+            {
+                displayAuthor = remark;
+            }
+
+            string videoFolderName = ResolveVideoFolderName(item, displayAuthor, remark, config, setting);
+
+            // 5. 统一根模式：按设置的结构落到统一根下；自定义文件夹优先时该作者仍走来源根
+            var unifiedBase = LibraryStorage.ResolveUnifiedBase(
+                setting,
+                VideoTypeEnum.dy_collects,
+                LibraryStorage.FromAwemeTimestamp(item?.CreateTime ?? 0),
+                authorFolder,
+                hasCustomFolder);
+
+            // 6. 简化文件夹路径拼接+存在判断（核心逻辑不变）
+            if (unifiedBase != null)
+            {
+                string unifiedFolder = Path.Combine(unifiedBase, videoFolderName);
+                if (Directory.Exists(unifiedFolder))
+                {
+                    unifiedFolder = Path.Combine(unifiedBase, $"{videoFolderName}_{item.AwemeId}");
+                }
+                else
+                {
+                    Directory.CreateDirectory(unifiedFolder);
+                }
+
+                return unifiedFolder;
+            }
+
             var storageBasePath = GetStorageBasePath(cookie, config);
             string folder = Path.Combine(storageBasePath, authorFolder, videoFolderName);
             if (Directory.Exists(folder))

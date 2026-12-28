@@ -252,6 +252,56 @@
                 </div>
               </div>
             </div>
+            <div class="form-section library-naming-section" id="library-naming-section">
+              <h3 class="section-title">作品文件夹与备注名</h3>
+              <a-form-item label="文件夹命名模板" name="FolderNameTemplate">
+                <div class="library-template-row">
+                  <a-input
+                    id="library-folder-template"
+                    v-model:value="libraryForm.folderNameTemplate"
+                    :disabled="componentDisabled"
+                    placeholder="{title}"
+                    style="width: 340px; max-width: 100%"
+                  />
+                  <a-button size="small" :disabled="componentDisabled" @click="libraryForm.folderNameTemplate = '{date}-{author}-{title}'">一键推荐</a-button>
+                  <a-button size="small" :disabled="componentDisabled" @click="libraryForm.folderNameTemplate = '{title}'">恢复默认</a-button>
+                </div>
+                <div class="flex items-start mt-1 text-sm text-gray-500">
+                  <InfoCircleOutlined class="text-blue-400 mr-1 mt-0.5" />
+                  <span>变量：{date} 发布时间、{author} 作者、{remark} 备注名、{title} 视频标题、{resolution} 分辨率、{id} 作品ID。默认 {title} 保持现状；推荐 {date}-{author}-{title}，作品目录可直观看发布时间与作者。连续重复分隔符自动折叠，超长优先压缩标题段。</span>
+                </div>
+                <div class="library-template-preview">示例：{{ previewFolder(libraryForm.folderNameTemplate) }}</div>
+              </a-form-item>
+              <a-form-item label="文件名模板">
+                <a-input
+                  :value="formState.FullFollowedTitleTemplate || '（未设置标题模板，将按视频 ID 命名）'"
+                  disabled
+                  style="background: #f5f5f5; max-width: 520px"
+                />
+                <div class="flex items-start mt-1 text-sm text-gray-500">
+                  <InfoCircleOutlined class="text-blue-400 mr-1 mt-0.5" />
+                  <span>沿用上方「标题模板 + 分隔字符」；在「视频管理 > 整理迁移」勾选“沿用系统命名规则”时按此模板改名。{{ '{Remark}' }} 变量已支持备注名。</span>
+                </div>
+              </a-form-item>
+              <a-form-item label="备注名优先">
+                <a-switch v-model:checked="libraryForm.preferRemarkForNaming" :disabled="componentDisabled" checked-children="优先" un-checked-children="不用" />
+                <div class="flex items-start mt-1 text-sm text-gray-500">
+                  <InfoCircleOutlined class="text-blue-400 mr-1 mt-0.5" />
+                  <span>开启后新下载的作者目录与整理命名按“手工备注 > 抖音备注 > 抖音昵称”取有效名称；备注名在「关注列表」维护，抖音备注会在关注同步时自动读取。</span>
+                </div>
+              </a-form-item>
+              <a-form-item label="抖音改名处理">
+                <a-radio-group v-model:value="libraryForm.authorRenamePolicy" :disabled="componentDisabled">
+                  <a-radio value="notify">仅提醒（推荐）</a-radio>
+                  <a-radio value="auto_name">自动统一库内作者名</a-radio>
+                  <a-radio value="auto_organize">自动改名并整理磁盘</a-radio>
+                </a-radio-group>
+                <div class="flex items-start mt-1 text-sm text-gray-500">
+                  <InfoCircleOutlined class="text-blue-400 mr-1 mt-0.5" />
+                  <span>作者在抖音改昵称后：仅提醒只生成待确认记录，不动数据；自动统一只改数据库里的作者名，不动磁盘；自动改名并整理会搬目录改名（默认关闭，谨慎开启）。</span>
+                </div>
+              </a-form-item>
+            </div>
           </div>
         </section>
         <section v-show="activeSettingsTab === 'storage'" id="settings-panel-storage" role="tabpanel" aria-labelledby="settings-tab-storage">
@@ -327,6 +377,57 @@
                 <InfoCircleOutlined class="text-blue-400 mr-1 mt-0.5" />
                 <span>仅影响后续新视频，不会移动已下载文件。</span>
               </div>
+            </div>
+            <div class="form-section library-storage-section" id="library-storage-section">
+              <h3 class="section-title">统一下载根与回收站（视频管理）</h3>
+              <a-form-item label="统一下载根" name="UnifiedRootEnabled">
+                <a-switch v-model:checked="libraryForm.unifiedRootEnabled" :disabled="componentDisabled" checked-children="开" un-checked-children="关" />
+                <div class="flex items-start mt-1 text-sm text-gray-500">
+                  <InfoCircleOutlined class="text-blue-400 mr-1 mt-0.5" />
+                  <span>开启后收藏、喜欢、关注三类新下载统一按所选结构落到同一个根目录；抖音授权页里对应的三个目录将置灰，合集、短剧不受影响。</span>
+                </div>
+              </a-form-item>
+              <a-form-item label="统一根路径" name="UnifiedRootPath">
+                <div class="library-template-row">
+                  <a-input v-model:value="libraryForm.unifiedRootPath" :disabled="componentDisabled" placeholder="/app/all" style="width: 340px; max-width: 100%" />
+                  <a-tag v-if="libraryRootStatus" :color="libraryRootStatus.exists && libraryRootStatus.writable ? 'green' : 'red'">
+                    {{ libraryRootStatus.exists ? (libraryRootStatus.writable ? '目录存在且可写' : '目录不可写') : '目录不存在' }}
+                  </a-tag>
+                </div>
+                <div class="flex items-start mt-1 text-sm text-gray-500">
+                  <InfoCircleOutlined class="text-blue-400 mr-1 mt-0.5" />
+                  <span>需在 docker compose 中把宿主目录映射到该路径并保证容器内可写，例如 - /vol1/1000/Douyinsync/all:/app/all；保存时会校验目录存在且可写。</span>
+                </div>
+                <div v-if="libraryRootStatus?.message && !(libraryRootStatus.exists && libraryRootStatus.writable)" class="library-template-preview warn-text">{{ libraryRootStatus.message }}</div>
+              </a-form-item>
+              <a-form-item label="目录结构" name="Layout">
+                <a-radio-group v-model:value="libraryForm.layout" :disabled="componentDisabled">
+                  <a-radio value="author">按作者建子目录</a-radio>
+                  <a-radio value="month">按发布年月建子目录</a-radio>
+                  <a-radio value="flat">全部平铺在统一根下</a-radio>
+                </a-radio-group>
+                <div class="flex items-start mt-1 text-sm text-gray-500">
+                  <InfoCircleOutlined class="text-blue-400 mr-1 mt-0.5" />
+                  <span>每条视频仍保留独立作品文件夹，封面、NFO 等配套文件随文件夹一起存放。</span>
+                </div>
+              </a-form-item>
+              <a-form-item label="自定义文件夹" name="SavePathPriority">
+                <a-radio-group v-model:value="libraryForm.savePathPriority" :disabled="componentDisabled">
+                  <a-radio value="root">统一根优先（推荐）</a-radio>
+                  <a-radio value="custom">自定义文件夹优先</a-radio>
+                </a-radio-group>
+                <div class="flex items-start mt-1 text-sm text-gray-500">
+                  <InfoCircleOutlined class="text-blue-400 mr-1 mt-0.5" />
+                  <span>针对在关注列表手填过保存文件夹的作者：统一根优先时仍进统一根，手填名称作为子目录名；自定义文件夹优先时留在原来源根的自定义文件夹。</span>
+                </div>
+              </a-form-item>
+              <a-form-item label="回收站目录" name="RecyclePath">
+                <a-input v-model:value="libraryForm.recyclePath" :disabled="componentDisabled" allow-clear placeholder="留空自动：统一根下 .library_recycle；未启用统一根时放各来源根下" style="max-width: 520px" />
+                <div class="flex items-start mt-1 text-sm text-gray-500">
+                  <InfoCircleOutlined class="text-blue-400 mr-1 mt-0.5" />
+                  <span>重复清理、缺失清理、批量删除的目录先移到这里（带 .nomedia，媒体库不扫描），可在「视频管理 > 回收站」恢复。</span>
+                </div>
+              </a-form-item>
             </div>
           </div>
         </section>
@@ -411,6 +512,7 @@ async function rebuildStatistics() {
 
 import { reactive, toRaw, ref, watch, onMounted, computed, nextTick } from 'vue';
 import type { UnwrapRef } from 'vue';
+import { useRoute } from 'vue-router';
 import { Form, Tooltip } from 'ant-design-vue';
 import type { Rule } from 'ant-design-vue/es/form';
 import type { FormInstance } from 'ant-design-vue';
@@ -432,7 +534,115 @@ const settingsTabs = [
   { key: 'sync', label: '同步配置' }, { key: 'download', label: '下载策略' },
   { key: 'naming', label: '命名规则' }, { key: 'storage', label: '存储位置' },
 ];
+const route = useRoute();
 const activeSettingsTab = ref('sync');
+
+// 视频管理相关设置（与视频管理页共用 /api/library/settings）
+const librarySetting = reactive<any>({});
+const libraryRootStatus = ref<any>(null);
+const libraryForm = reactive<any>({
+  unifiedRootEnabled: false,
+  unifiedRootPath: '/app/all',
+  layout: 'author',
+  savePathPriority: 'root',
+  preferRemarkForNaming: false,
+  folderNameTemplate: '{title}',
+  recyclePath: '',
+  authorRenamePolicy: 'notify',
+});
+
+function applyLibrarySetting(data: any) {
+  Object.assign(librarySetting, data || {});
+  Object.assign(libraryForm, {
+    unifiedRootEnabled: data?.unifiedRootEnabled ?? false,
+    unifiedRootPath: data?.unifiedRootPath || '/app/all',
+    layout: data?.layout || 'author',
+    savePathPriority: data?.savePathPriority || 'root',
+    preferRemarkForNaming: data?.preferRemarkForNaming ?? false,
+    folderNameTemplate: data?.folderNameTemplate || '{title}',
+    recyclePath: data?.recyclePath || '',
+    authorRenamePolicy: data?.authorRenamePolicy || 'notify',
+  });
+  libraryRootStatus.value = data?.rootStatus || null;
+}
+
+async function loadLibrarySettings() {
+  try {
+    const res: any = await http.request<string, any>('/api/library/settings', 'get');
+    if (res?.code === 0 && res.data) {
+      applyLibrarySetting(res.data);
+    }
+  } catch {
+    // 读取失败时沿用默认值，不阻断系统配置页其它功能
+  }
+}
+
+async function saveLibrarySettings(): Promise<boolean> {
+  try {
+    const res: any = await http.request<string, any>('/api/library/settings', 'post_json', {
+      unifiedRootEnabled: libraryForm.unifiedRootEnabled,
+      unifiedRootPath: libraryForm.unifiedRootPath,
+      layout: libraryForm.layout,
+      savePathPriority: libraryForm.savePathPriority,
+      preferRemarkForNaming: libraryForm.preferRemarkForNaming,
+      folderNameTemplate: libraryForm.folderNameTemplate,
+      recyclePath: libraryForm.recyclePath,
+      authorRenamePolicy: libraryForm.authorRenamePolicy,
+      playbackAutoNext: librarySetting.playbackAutoNext ?? true,
+      playbackMuted: librarySetting.playbackMuted ?? true,
+      playbackSpeed: librarySetting.playbackSpeed ?? 1,
+    });
+    if (res?.code !== 0) {
+      message.error(res?.message || '视频管理设置保存失败', 8);
+      return false;
+    }
+    return true;
+  } catch (error: any) {
+    message.error(error?.message || '视频管理设置保存失败', 8);
+    return false;
+  }
+}
+
+function previewFolder(template: string) {
+  const tpl = (template || '{title}').trim();
+  const map: Record<string, string> = {
+    title: '蜀道难',
+    videotitle: '蜀道难',
+    author: '张三',
+    remark: '张三备注',
+    date: '2022-06-03',
+    releasetime: '20220603',
+    year: '2022',
+    month: '06',
+    resolution: '720×1036',
+    id: '7104873884461190400',
+    awemeid: '7104873884461190400',
+  };
+  let text = tpl.replace(/\{([a-zA-Z0-9_]+)\}/g, (match, key: string) => map[key.toLowerCase()] ?? match);
+  text = text.replace(/[^\u4e00-\u9fa5a-zA-Z0-9\-_+×.]/g, '').replace(/([\-_+])\1+/g, '$1').replace(/^[-_+.]+|[-_+.]+$/g, '');
+  return text || '（空，将沿用原目录名）';
+}
+
+function applyRouteTab() {
+  const tab = String(route.query.tab || '');
+  if (settingsTabs.some((item) => item.key === tab)) {
+    activeSettingsTab.value = tab;
+  }
+  const focus = String(route.query.focus || '');
+  if (focus) {
+    nextTick(() => {
+      setTimeout(() => {
+        const target = focus === 'folder-template'
+          ? document.getElementById('library-folder-template')
+          : document.getElementById(focus === 'unified-root' ? 'library-storage-section' : '');
+        if (target) {
+          target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          (target as HTMLElement).focus?.();
+        }
+      }, 60);
+    });
+  }
+}
 async function handleSettingsTabKey(event: KeyboardEvent, key: string) {
   const index = settingsTabs.findIndex(tab => tab.key === key);
   let target = index;
@@ -801,7 +1011,13 @@ const movePriority = (index: number, direction: -1 | 1) => {
 onMounted(() => {
   void loadStorageDeploymentSettings();
   getConfig();
+  loadLibrarySettings();
+  applyRouteTab();
 });
+watch(
+  () => [route.query.tab, route.query.focus],
+  () => applyRouteTab()
+);
 const onSubmit = () => {
   const cron = Number(formState.Cron);
   const batchCount = Number(formState.BatchCount);
@@ -839,11 +1055,17 @@ const onSubmit = () => {
 
       useApiStore()
         .apiUpdateConfig(submitData)
-        .then((res) => {
+        .then(async (res) => {
           if (res.code === 0 && res.data !== false) {
+            const librarySaved = await saveLibrarySettings();
+            if (!librarySaved) {
+              componentDisabled.value = false;
+              return;
+            }
             message.success('修改成功，同步任务将在5-10秒按新配置运行...');
             componentDisabled.value = true;
             getConfig();
+            loadLibrarySettings();
           } else {
             message.error(res.message || '更新配置失败', 8);
           }
@@ -871,6 +1093,7 @@ const onCancel = () => {
   if (!formState.UperUseViedoTitle) {
     formState.FullFollowedTitleTemplate = computeFullTemplate.value;
   }
+  loadLibrarySettings();
 };
 
 const importOrexportConf = ref<any>(null);
@@ -2619,5 +2842,26 @@ html.dark-mode .settings-tab-active {
     max-width: 112px !important;
     flex-basis: 112px !important;
   }
+}
+
+.library-storage-section,
+.library-naming-section {
+  margin-top: 14px !important;
+}
+.library-template-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.library-template-preview {
+  margin-top: 6px;
+  color: #5b6b7f;
+  font-size: 12px;
+  line-height: 1.6;
+  word-break: break-all;
+}
+.library-template-preview.warn-text {
+  color: #cf1322;
 }
 </style>

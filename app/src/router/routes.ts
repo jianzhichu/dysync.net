@@ -192,6 +192,12 @@ const routes: RouteRecordRaw[] = [
     component: () => import('@/pages/workplace/Workplace.vue'),
   },
   {
+    path: '/library',
+    name: '视频管理',
+    meta: { icon: 'FolderOpenOutlined', view: 'self', target: '_self', renderMenu: true, cacheable: false },
+    component: () => import('@/pages/library/index.vue'),
+  },
+  {
     path: '/audio-exports',
     name: '音频导出',
     meta: { icon: 'CustomerServiceOutlined', view: 'self', target: '_self', renderMenu: true, cacheable: false },

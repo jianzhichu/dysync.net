@@ -43,15 +43,41 @@ namespace dy.net.repository
         /// <returns>分页结果（视频列表和总数）</returns>
         public async Task<(List<DouyinFollowed> list, int totalCount)> GetPagedAsync(FollowRequestDto dto)
         {
+            var keyword = dto.FollowUserName?.Trim();
+            var remarkUperIds = new List<string>();
+            if (!string.IsNullOrWhiteSpace(keyword))
+            {
+                // 备注名匹配到的作者也纳入搜索结果
+                remarkUperIds = await Db.Queryable<FollowRemark>()
+                    .Where(x => x.RemarkName.Contains(keyword))
+                    .Select(x => x.UperId)
+                    .ToListAsync();
+            }
+
             var where = this.Db.Queryable<DouyinFollowed>()
                 .Where(x => x.mySelfId == dto.MySelfId)
-                .WhereIF(!string.IsNullOrWhiteSpace(dto.FollowUserName), x => x.UperName.Contains(dto.FollowUserName) || x.DouyinNo.Contains(dto.FollowUserName))
+                .WhereIF(!string.IsNullOrWhiteSpace(keyword), x => x.UperName.Contains(keyword) || x.DouyinNo.Contains(keyword) || (x.DouyinRemarkName != null && x.DouyinRemarkName.Contains(keyword)) || remarkUperIds.Contains(x.UperId))
                 .WhereIF(dto.UnOpen, x => !x.OpenSync && !x.FullSync)
                 .WhereIF(!dto.UnOpen && dto.OpenSync, x => x.OpenSync)
                 .WhereIF(!dto.UnOpen && dto.FullSync, x => x.OpenSync && x.FullSync);
                 //.WhereIF(!dto.OpenSync, x => !x.OpenSync && !x.FullSync);
             var totalCount = await where.CountAsync();
             var list = await where.OrderByDescending(x => x.OpenSync).OrderByDescending(x => x.LastSyncTime).OrderByDescending(x => x.Id).Skip((dto.PageIndex - 1) * dto.PageSize).Take(dto.PageSize).ToListAsync();
+
+            // 附带本地维护的备注名，仅用于展示，不写回关注表
+            if (list.Count > 0)
+            {
+                var remarks = await Db.Queryable<FollowRemark>().Where(x => x.mySelfId == dto.MySelfId).ToListAsync();
+                foreach (var item in list)
+                {
+                    var remark = remarks.Where(x => x.UperId == item.UperId).OrderByDescending(x => x.UpdatedAt).FirstOrDefault();
+                    if (remark != null)
+                    {
+                        item.RemarkName = remark.RemarkName;
+                    }
+                }
+            }
+
             return (list, totalCount);
         }
 
@@ -166,8 +192,9 @@ namespace dy.net.repository
                     bool enterpriseChanged = !string.Equals(existFollow.Enterprise, newFollow.EnterpriseVerifyReason, StringComparison.Ordinal);
                     bool uperAvatarChanged = !string.Equals(existFollow.UperAvatar, newFollow.Avatar?.UrlList?.FirstOrDefault() ?? "", StringComparison.Ordinal);
                     bool dyNoChanged = !string.Equals(existFollow.DouyinNo, newFollow.ShortId ?? "", StringComparison.Ordinal);
+                    bool remarkChanged = !string.Equals(existFollow.DouyinRemarkName ?? "", newFollow.RemarkName ?? "", StringComparison.Ordinal);
 
-                    if (nameChanged || uperAvatarChanged || enterpriseChanged|| dyNoChanged)
+                    if (nameChanged || uperAvatarChanged || enterpriseChanged || dyNoChanged || remarkChanged)
                     {
                         var updateFoll = new DouyinFollowed
                         {
@@ -179,7 +206,8 @@ namespace dy.net.repository
                             Enterprise = newFollow.EnterpriseVerifyReason,
                             UperAvatar = newFollow.Avatar?.UrlList?.FirstOrDefault() ?? "",
                             LastSyncTime = DateTime.UtcNow,// 更新同步时间
-                            DouyinNo = newFollow.ShortId
+                            DouyinNo = newFollow.ShortId,
+                            DouyinRemarkName = newFollow.RemarkName
                         };
                         if (string.IsNullOrWhiteSpace(existFollow.SavePath))
                         {
@@ -205,7 +233,8 @@ namespace dy.net.repository
                         Signature = follow.Signature,
                         UperId = follow.UperId,
                         SavePath = DouyinFileNameHelper.SanitizeLinuxFileName(follow.NickName, follow.UperId, true),
-                        DouyinNo = follow.ShortId
+                        DouyinNo = follow.ShortId,
+                        DouyinRemarkName = follow.RemarkName
                     };
 
                     bool batchAddSuccess = await BatchProcessAsync(toAddFollows, 200,
@@ -225,7 +254,7 @@ namespace dy.net.repository
                         async batch =>
                         {
                             int affectedRows = await Db.Updateable(batch)
-                                .UpdateColumns(x => new { x.UperName, x.Signature, x.LastSyncTime, x.Enterprise, x.UperAvatar,x.SavePath,x.DouyinNo })
+                                .UpdateColumns(x => new { x.UperName, x.Signature, x.LastSyncTime, x.Enterprise, x.UperAvatar, x.SavePath, x.DouyinNo, x.DouyinRemarkName })
                                 .WhereColumns(x => x.Id) // 按主键匹配
                                 .ExecuteCommandAsync();
 

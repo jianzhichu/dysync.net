@@ -20,6 +20,44 @@ namespace dy.net.service
         {
             return sqlSugarClient.Queryable<AppConfig>().First();
         }
+
+        /// <summary>
+        /// 读取库管理设置（统一下载根、目录结构、回收站），没有记录时返回默认值。
+        /// </summary>
+        public LibrarySetting GetLibrarySetting()
+        {
+            var row = sqlSugarClient.Queryable<LibrarySetting>().First();
+            return LibraryStorage.Normalize(row);
+        }
+
+        /// <summary>
+        /// 读取关注备注名，优先匹配同一作者 ID 的最近一条。
+        /// </summary>
+        public string GetFollowRemark(string uperId)
+        {
+            if (string.IsNullOrWhiteSpace(uperId))
+            {
+                return null;
+            }
+
+            var remark = sqlSugarClient.Queryable<FollowRemark>()
+                .Where(x => x.UperId == uperId)
+                .OrderByDescending(x => x.UpdatedAt)
+                .Select(x => x.RemarkName)
+                .First();
+            if (!string.IsNullOrWhiteSpace(remark))
+            {
+                return remark.Trim();
+            }
+
+            // 系统没有手工备注时，回退到抖音客户端同步过来的备注名
+            var douyinRemark = sqlSugarClient.Queryable<DouyinFollowed>()
+                .Where(x => x.UperId == uperId && x.DouyinRemarkName != null && x.DouyinRemarkName != "")
+                .OrderByDescending(x => x.LastSyncTime)
+                .Select(x => x.DouyinRemarkName)
+                .First();
+            return string.IsNullOrWhiteSpace(douyinRemark) ? null : douyinRemark.Trim();
+        }
         /// <summary>
         /// 初始化并返回配置
         /// </summary>
@@ -174,7 +212,11 @@ namespace dy.net.service
             return count > 0;
         }
 
-        internal async Task<HashSet<string>> GetDeletedVideoIds(IEnumerable<string> videoIds)
+        /// <summary>
+        /// 返回本次不应再下载的作品 ID：永久删除黑名单，加上库管理清理留下的抑制记录。
+        /// 抑制记录按账号与来源类型匹配，只拦被清理的那一条收录，不会影响同一作品保留在别处的副本。
+        /// </summary>
+        internal async Task<HashSet<string>> GetDeletedVideoIds(IEnumerable<string> videoIds, string cookieId = null, VideoTypeEnum? videoType = null)
         {
             var ids = videoIds?
                 .Where(x => !string.IsNullOrWhiteSpace(x))
@@ -191,7 +233,15 @@ namespace dy.net.service
                 .Select(x => x.ViedoId)
                 .ToListAsync();
 
-            return deletedIds.ToHashSet();
+            var typeValue = videoType.HasValue ? (int?)videoType.Value : null;
+            var suppressedIds = await sqlSugarClient.Queryable<LibraryTombstone>()
+                .Where(x => ids.Contains(x.AwemeId))
+                .WhereIF(!string.IsNullOrWhiteSpace(cookieId), x => x.CookieId == cookieId)
+                .WhereIF(typeValue.HasValue, x => x.ViedoType == typeValue.Value)
+                .Select(x => x.AwemeId)
+                .ToListAsync();
+
+            return deletedIds.Concat(suppressedIds).ToHashSet();
         }
 
         /// <summary>

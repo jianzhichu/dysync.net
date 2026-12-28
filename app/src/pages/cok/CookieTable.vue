@@ -12,6 +12,8 @@ import {
 } from '@ant-design/icons-vue';
 import { useApiStore } from '@/store';
 import { message } from 'ant-design-vue';
+import { useRouter } from 'vue-router';
+import http from '@/store/http';
 import QrLoginModal from './QrLoginModal.vue';
 import type { QrLoginResult } from './QrLoginModal.vue';
 
@@ -164,7 +166,25 @@ function applyCookieEditor() {
 }
 
 const qrLoginAvailable = ref(false);
+const router = useRouter();
+const unifiedRootEnabled = ref(false);
+const unifiedRootPath = ref('/app/all');
+async function loadUnifiedRootState() {
+  try {
+    const res: any = await http.request<string, any>('/api/library/settings', 'get');
+    if (res?.code === 0 && res.data) {
+      unifiedRootEnabled.value = res.data.unifiedRootEnabled === true;
+      unifiedRootPath.value = res.data.unifiedRootPath || '/app/all';
+    }
+  } catch {
+    // 读取失败时保持关闭，不影响原目录编辑
+  }
+}
+function goUnifiedRootSetting() {
+  router.push({ path: '/set', query: { tab: 'storage', focus: 'unified-root' } });
+}
 onMounted(async () => {
+  loadUnifiedRootState();
   try {
     const res = await useApiStore().QrLoginAvailable();
     qrLoginAvailable.value = res.data?.available === true;
@@ -653,13 +673,24 @@ const saveDrawerData = () => {
         </div>
       </a-form-item>
 
+      <a-form-item v-if="unifiedRootEnabled" label="统一下载根">
+        <a-alert type="info" show-icon>
+          <template #message>
+            已启用统一下载根（{{ unifiedRootPath }}）：收藏、喜欢、关注三类新下载统一按「系统配置 > 存储位置」里的目录结构保存到该根下，本页下方这三个目录暂不生效；合集、短剧仍按各自目录。
+          </template>
+          <template #description>
+            <a-button type="link" size="small" style="padding-left: 0" @click="goUnifiedRootSetting">前往系统配置 > 存储位置 修改统一根</a-button>
+          </template>
+        </a-alert>
+      </a-form-item>
+
       <a-form-item label="下载收藏视频" name="downCollect">
         <div style="display: flex; align-items: center; gap: 12px;">
           <div class="form-item-div">
             <a-switch v-model:checked="form.downCollect" :checked-value="true" :un-checked-value="false" size="default" />
             <a-form-item-rest v-show="form.downCollect">
               <a-form-item name="savePath" noStyle>
-                <a-input v-model:value="form.savePath" placeholder='请输入容器路径' class="form-item-div-input" />
+                <a-input v-model:value="form.savePath" :disabled="unifiedRootEnabled" placeholder='请输入容器路径' class="form-item-div-input" />
               </a-form-item>
             </a-form-item-rest>
           </div>
@@ -672,7 +703,7 @@ const saveDrawerData = () => {
           <div class="form-item-div">
             <a-switch v-model:checked="form.useCollectFolder" :checked-value="true" :un-checked-value="false" size="default" />
             <a-form-item-rest v-if="form.useCollectFolder">
-              <a-input v-model:value="form.savePath" :readonly="form.useCollectFolder&&form.downCollect" placeholder="" class="form-item-div-input" />
+              <a-input v-model:value="form.savePath" :readonly="form.useCollectFolder&&form.downCollect" :disabled="unifiedRootEnabled" placeholder="" class="form-item-div-input" />
               <a-button @click="openCollectFolderSetModal" shape="circle" type="dashed" style="margin-left:5px;" v-if="form.useCollectFolder" :disabled="form._isNew || formLoading" title="配置收藏夹（需先保存账号）">
                 <star-outlined />
               </a-button>
@@ -688,7 +719,7 @@ const saveDrawerData = () => {
             <a-switch v-model:checked="form.downFavorite" :checked-value="true" :un-checked-value="false" size="default" />
             <a-form-item-rest v-show="form.downFavorite">
               <a-form-item name="favSavePath" noStyle>
-                <a-input v-model:value="form.favSavePath" placeholder='请输入容器路径' class="form-item-div-input" />
+                <a-input v-model:value="form.favSavePath" :disabled="unifiedRootEnabled" placeholder='请输入容器路径' class="form-item-div-input" />
               </a-form-item>
               <a-button shape="circle" @click="()=>{message.success('别点了，这只是为了好看的😄')}" type="dashed" style="margin-left:5px;">
                 <like-outlined />
@@ -705,7 +736,7 @@ const saveDrawerData = () => {
             <a-switch v-model:checked="form.downFollowd" :checked-value="true" :un-checked-value="false" size="default" />
             <a-form-item-rest v-show="form.downFollowd">
               <a-form-item name="upSavePath" noStyle>
-                <a-input v-model:value="form.upSavePath" placeholder='请输入容器路径' class="form-item-div-input" />
+                <a-input v-model:value="form.upSavePath" :disabled="unifiedRootEnabled" placeholder='请输入容器路径' class="form-item-div-input" />
               </a-form-item>
               <a-button shape="circle" @click="()=>{message.success('别点了，这只是为了好看的😄')}" type="dashed" style="margin-left:5px;">
                 <heart-outlined />
