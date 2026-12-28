@@ -4,6 +4,7 @@ using dy.net.repository;
 using dy.net.service;
 using Newtonsoft.Json;
 using SqlSugar;
+using Xunit;
 
 namespace dy.net.tests.Integration;
 
